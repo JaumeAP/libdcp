@@ -22,9 +22,20 @@ jobs:
           update: true
           install: git zip
           pacboy: >-
-            toolchain:p pkgconf:p python:p
-            boost:p openssl:p xmlsec:p libxml++2.6:p xerces-c:p curl:p
+            toolchain:p pkgconf:p python:p meson:p ninja:p
+            boost:p openssl:p xmlsec:p glibmm:p libxml2:p xerces-c:p curl:p
             ffmpeg:p openjpeg2:p libsndfile:p libharu:p fmt:p fast_float:p dlfcn:p
+
+      # MSYS2 packages libxml++ 3.x and 5.0 only; libdcp needs libxml++-2.6, so build it
+      # on MSYS2's glibmm (the 2.4 API).
+      - name: Build libxml++ 2.6
+        run: |
+          curl -fsSLO https://download.gnome.org/sources/libxml++/2.42/libxml++-2.42.3.tar.xz
+          echo "74b95302e24dbebc56e97048e86ad0a4121fc82a43e58d381fbe1d380e8eba04  libxml++-2.42.3.tar.xz" | sha256sum -c
+          tar xf libxml++-2.42.3.tar.xz
+          cd libxml++-2.42.3
+          meson setup build --prefix=/ucrt64 -Dbuild-documentation=false -Dbuild-examples=false -Dbuild-tests=false
+          meson install -C build
 
       # The --target-windows* options below are what turn on the Windows code in asdcplib,
       # libcxml and libdcp; in libcxml and libdcp they also make the link ask for
