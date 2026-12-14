@@ -74,7 +74,7 @@ jobs:
       - name: Build libdcp
         working-directory: libdcp
         run: |
-          python waf configure --target-windows-64 --check-cxx-compiler=g++ --disable-tests --disable-benchmarks --disable-examples
+          python waf configure --target-windows-64 --check-cxx-compiler=g++ --disable-tests --disable-benchmarks --disable-examples --disable-dumpimage
           python waf build
 
       # A Windows libdcp looks for xsd, tags and ratings in the parent of the directory that
