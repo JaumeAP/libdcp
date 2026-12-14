@@ -285,7 +285,13 @@ private:
 static void
 parse (XercesDOMParser& parser, boost::filesystem::path xml)
 {
+#ifdef LIBDCP_WINDOWS
+	/* path::value_type is wchar_t here; XMLCh is UTF-16 too, but may be char16_t (as in MSYS2's xerces) */
+	static_assert(sizeof(wchar_t) == sizeof(XMLCh), "XMLCh and wchar_t differ in size");
+	parser.parse(reinterpret_cast<XMLCh const*>(xml.c_str()));
+#else
 	parser.parse(xml.c_str());
+#endif
 }
 
 
