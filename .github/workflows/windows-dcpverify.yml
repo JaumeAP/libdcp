@@ -1,0 +1,85 @@
+name: dcpverify for Windows
+
+on:
+  push:
+    branches: [windows-dcpverify-ci]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: libdcp
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git zip
+          pacboy: >-
+            toolchain:p pkgconf:p python:p
+            boost:p openssl:p xmlsec:p libxml++2.6:p xerces-c:p curl:p
+            ffmpeg:p openjpeg2:p libsndfile:p libharu:p fmt:p fast_float:p dlfcn:p
+
+      # The --target-windows* options below are what turn on the Windows code in asdcplib,
+      # libcxml and libdcp; in libcxml and libdcp they also make the link ask for
+      # boost_<name>-mt-x64, the cross-compiler naming, where MSYS2 ships boost_<name>-mt.
+      - name: Add the boost library names the Windows build asks for
+        run: |
+          for f in /ucrt64/lib/libboost_*-mt.dll.a; do
+            cp "$f" "${f%-mt.dll.a}-mt-x64.dll.a"
+          done
+
+      # git.carlh.net is down, so asdcplib and libcxml come from their GitHub mirrors.
+      # --check-cxx-compiler=g++ keeps waf from picking the runner's MSVC.
+      - name: Build asdcplib
+        run: |
+          git clone -b dcpomatic-2.13.0 https://github.com/cth103/asdcplib.git
+          cd asdcplib
+          python waf configure --prefix=/ucrt64 --target-windows --check-cxx-compiler=g++
+          python waf build
+          # shortcut: waf install ends by running /sbin/ldconfig, which Windows lacks; accept that
+          # failure only once the .pc file is in place. Drop this if asdcplib stops calling ldconfig.
+          python waf install || test -f /ucrt64/lib/pkgconfig/libasdcp-dcpomatic.pc
+
+      - name: Build libcxml
+        run: |
+          git clone https://github.com/cth103/libcxml.git
+          cd libcxml
+          # The GitHub mirror has no tags, so the wscript would call this version "devel",
+          # which fails libdcp's libcxml >= 0.17.0 check. The tag never leaves the runner.
+          git tag v0.17.0
+          python waf configure --prefix=/ucrt64 --target-windows-64 --disable-tests --check-cxx-compiler=g++
+          python waf build
+          python waf install
+
+      - name: Build libdcp
+        working-directory: libdcp
+        run: |
+          python waf configure --target-windows-64 --check-cxx-compiler=g++ --disable-tests --disable-benchmarks --disable-examples
+          python waf build
+
+      # A Windows libdcp looks for xsd, tags and ratings in the parent of the directory that
+      # holds the executable (dcp::resources_directory()), so they sit next to bin/.
+      - name: Package dcpverify with its DLLs and resources
+        run: |
+          out=dcpverify-windows
+          mkdir -p $out/bin
+          cp libdcp/build/tools/dcpverify.exe libdcp/build/src/*.dll $out/bin/
+          PATH="$PWD/$out/bin:$PATH" ldd $out/bin/dcpverify.exe | awk '$3 ~ /^\/ucrt64\// { print $3 }' | sort -u | xargs -r cp -t $out/bin/
+          cp -r libdcp/xsd libdcp/tags libdcp/ratings $out/
+          zip -r $out.zip $out
+
+      # Run with only the Windows system directories on PATH, so a DLL missing from the zip fails here.
+      - name: Check that dcpverify.exe --help runs
+        run: PATH=/c/Windows/System32:/c/Windows ./dcpverify-windows/bin/dcpverify.exe --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dcpverify-windows
+          path: dcpverify-windows.zip
