@@ -2,7 +2,9 @@ name: dcpverify for Windows
 
 on:
   push:
-    branches: [windows-dcpverify-ci]
+    branches: [dcpverify-kdm-vf]
+  pull_request:
+    branches: [dcpverify-kdm-vf]
   workflow_dispatch:
 
 jobs:
@@ -12,7 +14,13 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      # Keep LF line endings: CRLF would change the hashes of the reference DCP's XML files
+      # that the last step verifies.
+      - name: Check out with LF line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
         with:
           path: libdcp
 
@@ -52,7 +60,8 @@ jobs:
         run: |
           printf 'Name: libharu\nDescription: Haru PDF library\nVersion: 2.4.6\nLibs: -lhpdf\n' > /ucrt64/lib/pkgconfig/libharu.pc
 
-      # git.carlh.net is down, so asdcplib and libcxml come from their GitHub mirrors.
+      # git.carlh.net is down, so asdcplib and libcxml come from their GitHub mirrors, each
+      # pinned to the commit last built and checked here.
       # --check-cxx-compiler=g++ keeps waf from picking the runner's MSVC. On Windows waf
       # installs the .pc files under bin/pkgconfig, where pkg-config does not look, so they
       # are moved to lib/pkgconfig.
@@ -60,6 +69,7 @@ jobs:
         run: |
           git clone -b dcpomatic-2.13.0 https://github.com/cth103/asdcplib.git
           cd asdcplib
+          git checkout c0b690471e47292e5af84e988d6ca632850f173c
           python waf configure --prefix=/ucrt64 --target-windows --check-cxx-compiler=g++
           python waf build
           python waf install
@@ -69,6 +79,7 @@ jobs:
         run: |
           git clone https://github.com/cth103/libcxml.git
           cd libcxml
+          git checkout 4c57c7d63280998dca16ec08b30641693e1e240b
           # The GitHub mirror has no tags, so the wscript would call this version "devel",
           # which fails libdcp's libcxml >= 0.17.0 check. The tag never leaves the runner.
           git tag v0.17.0
@@ -99,7 +110,18 @@ jobs:
       - name: Check that dcpverify.exe --help runs
         run: PATH=/c/Windows/System32:/c/Windows ./dcpverify-windows/bin/dcpverify.exe --help
 
-      - uses: actions/upload-artifact@v4
+      # Exercises the XSDs, asdcplib, the hash checks and libharu on a real DCP. Exit status 1
+      # only means the DCP has errors; anything else means dcpverify itself failed.
+      - name: Verify a reference DCP with a PDF report
+        run: |
+          rc=0
+          PATH=/c/Windows/System32:/c/Windows ./dcpverify-windows/bin/dcpverify.exe -q -o report.pdf libdcp/test/ref/DCP/dcp_test1 > verify.log 2>&1 || rc=$?
+          cat verify.log
+          echo "dcpverify exit status: $rc"
+          test $rc -le 1
+          head -c 4 report.pdf | grep -q '%PDF'
+
+      - uses: actions/upload-artifact@v7
         with:
           name: dcpverify-windows
           path: dcpverify-windows.zip
