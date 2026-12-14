@@ -47,16 +47,15 @@ jobs:
           done
 
       # git.carlh.net is down, so asdcplib and libcxml come from their GitHub mirrors.
-      # --check-cxx-compiler=g++ keeps waf from picking the runner's MSVC.
+      # --check-cxx-compiler=g++ keeps waf from picking the runner's MSVC, and --libdir keeps
+      # waf on Windows from installing the .pc files under bin/, where pkg-config does not look.
       - name: Build asdcplib
         run: |
           git clone -b dcpomatic-2.13.0 https://github.com/cth103/asdcplib.git
           cd asdcplib
-          python waf configure --prefix=/ucrt64 --target-windows --check-cxx-compiler=g++
+          python waf configure --prefix=/ucrt64 --libdir=/ucrt64/lib --target-windows --check-cxx-compiler=g++
           python waf build
-          # shortcut: waf install ends by running /sbin/ldconfig, which Windows lacks; accept that
-          # failure only once the .pc file is in place. Drop this if asdcplib stops calling ldconfig.
-          python waf install || test -f /ucrt64/lib/pkgconfig/libasdcp-dcpomatic.pc
+          python waf install
 
       - name: Build libcxml
         run: |
@@ -65,7 +64,7 @@ jobs:
           # The GitHub mirror has no tags, so the wscript would call this version "devel",
           # which fails libdcp's libcxml >= 0.17.0 check. The tag never leaves the runner.
           git tag v0.17.0
-          python waf configure --prefix=/ucrt64 --target-windows-64 --disable-tests --check-cxx-compiler=g++
+          python waf configure --prefix=/ucrt64 --libdir=/ucrt64/lib --target-windows-64 --disable-tests --check-cxx-compiler=g++
           python waf build
           python waf install
 
