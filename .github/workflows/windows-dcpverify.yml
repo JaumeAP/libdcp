@@ -1,0 +1,105 @@
+name: dcpverify for Windows
+
+on:
+  push:
+    branches: [windows-dcpverify-ci]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: libdcp
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git zip
+          pacboy: >-
+            toolchain:p pkgconf:p python:p meson:p ninja:p
+            boost:p openssl:p xmlsec:p glibmm:p libxml2:p xerces-c:p curl:p
+            openjpeg2:p libsndfile:p libharu:p fmt:p fast_float:p dlfcn:p
+
+      # MSYS2 packages libxml++ 3.x and 5.0 only; libdcp needs libxml++-2.6, so build it
+      # on MSYS2's glibmm (the 2.4 API).
+      - name: Build libxml++ 2.6
+        run: |
+          curl -fsSLO https://download.gnome.org/sources/libxml++/2.42/libxml++-2.42.3.tar.xz
+          echo "74b95302e24dbebc56e97048e86ad0a4121fc82a43e58d381fbe1d380e8eba04  libxml++-2.42.3.tar.xz" | sha256sum -c
+          tar xf libxml++-2.42.3.tar.xz
+          cd libxml++-2.42.3
+          meson setup build --prefix=/ucrt64 -Dbuild-documentation=false -Dbuild-examples=false -Dbuild-tests=false
+          meson install -C build
+
+      # The --target-windows* options below are what turn on the Windows code in asdcplib,
+      # libcxml and libdcp; in libcxml and libdcp they also make the link ask for
+      # boost_<name>-mt-x64, the cross-compiler naming, where MSYS2 ships boost_<name>-mt.
+      - name: Add the boost library names the Windows build asks for
+        run: |
+          for f in /ucrt64/lib/libboost_*-mt.dll.a; do
+            cp "$f" "${f%-mt.dll.a}-mt-x64.dll.a"
+          done
+
+      # MSYS2's libharu ships no .pc file, and libdcp's fallback check (check_cc) has no C
+      # compiler to run with, so without this libdcp builds without PDF reports.
+      - name: Add a pkg-config file for libharu
+        run: |
+          printf 'Name: libharu\nDescription: Haru PDF library\nVersion: 2.4.6\nLibs: -lhpdf\n' > /ucrt64/lib/pkgconfig/libharu.pc
+
+      # git.carlh.net is down, so asdcplib and libcxml come from their GitHub mirrors.
+      # --check-cxx-compiler=g++ keeps waf from picking the runner's MSVC. On Windows waf
+      # installs the .pc files under bin/pkgconfig, where pkg-config does not look, so they
+      # are moved to lib/pkgconfig.
+      - name: Build asdcplib
+        run: |
+          git clone -b dcpomatic-2.13.0 https://github.com/cth103/asdcplib.git
+          cd asdcplib
+          python waf configure --prefix=/ucrt64 --target-windows --check-cxx-compiler=g++
+          python waf build
+          python waf install
+          mv /ucrt64/bin/pkgconfig/libasdcp-dcpomatic.pc /ucrt64/lib/pkgconfig/
+
+      - name: Build libcxml
+        run: |
+          git clone https://github.com/cth103/libcxml.git
+          cd libcxml
+          # The GitHub mirror has no tags, so the wscript would call this version "devel",
+          # which fails libdcp's libcxml >= 0.17.0 check. The tag never leaves the runner.
+          git tag v0.17.0
+          python waf configure --prefix=/ucrt64 --target-windows-64 --disable-tests --check-cxx-compiler=g++
+          python waf build
+          python waf install
+          mv /ucrt64/bin/pkgconfig/libcxml.pc /ucrt64/lib/pkgconfig/
+
+      # ffmpeg only serves MPEG2 transcoding, which verification never uses.
+      - name: Build libdcp
+        working-directory: libdcp
+        run: |
+          python waf configure --target-windows-64 --check-cxx-compiler=g++ --disable-tests --disable-benchmarks --disable-examples --disable-dumpimage --disable-mpeg2-transcode
+          python waf build
+
+      # A Windows libdcp looks for xsd, tags and ratings in the parent of the directory that
+      # holds the executable (dcp::resources_directory()), so they sit next to bin/.
+      - name: Package dcpverify with its DLLs and resources
+        run: |
+          out=dcpverify-windows
+          mkdir -p $out/bin
+          cp libdcp/build/tools/dcpverify.exe libdcp/build/src/*.dll $out/bin/
+          PATH="$PWD/$out/bin:$PATH" ldd $out/bin/dcpverify.exe | awk '$3 ~ /^\/ucrt64\// { print $3 }' | sort -u | xargs -r cp -t $out/bin/
+          cp -r libdcp/xsd libdcp/tags libdcp/ratings $out/
+          zip -r $out.zip $out
+
+      # Run with only the Windows system directories on PATH, so a DLL missing from the zip fails here.
+      - name: Check that dcpverify.exe --help runs
+        run: PATH=/c/Windows/System32:/c/Windows ./dcpverify-windows/bin/dcpverify.exe --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dcpverify-windows
+          path: dcpverify-windows.zip
