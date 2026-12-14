@@ -49,7 +49,8 @@ jobs:
       # MSYS2's libharu ships no .pc file, and libdcp's fallback check (check_cc) has no C
       # compiler to run with, so without this libdcp builds without PDF reports.
       - name: Add a pkg-config file for libharu
-        run: printf 'Name: libharu\nDescription: Haru PDF library\nVersion: 2.4.6\nLibs: -lhpdf\n' > /ucrt64/lib/pkgconfig/libharu.pc
+        run: |
+          printf 'Name: libharu\nDescription: Haru PDF library\nVersion: 2.4.6\nLibs: -lhpdf\n' > /ucrt64/lib/pkgconfig/libharu.pc
 
       # git.carlh.net is down, so asdcplib and libcxml come from their GitHub mirrors.
       # --check-cxx-compiler=g++ keeps waf from picking the runner's MSVC. On Windows waf
