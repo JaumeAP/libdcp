@@ -24,7 +24,7 @@ jobs:
           pacboy: >-
             toolchain:p pkgconf:p python:p meson:p ninja:p
             boost:p openssl:p xmlsec:p glibmm:p libxml2:p xerces-c:p curl:p
-            ffmpeg:p openjpeg2:p libsndfile:p libharu:p fmt:p fast_float:p dlfcn:p
+            openjpeg2:p libsndfile:p libharu:p fmt:p fast_float:p dlfcn:p
 
       # MSYS2 packages libxml++ 3.x and 5.0 only; libdcp needs libxml++-2.6, so build it
       # on MSYS2's glibmm (the 2.4 API).
@@ -77,10 +77,11 @@ jobs:
           python waf install
           mv /ucrt64/bin/pkgconfig/libcxml.pc /ucrt64/lib/pkgconfig/
 
+      # ffmpeg only serves MPEG2 transcoding, which verification never uses.
       - name: Build libdcp
         working-directory: libdcp
         run: |
-          python waf configure --target-windows-64 --check-cxx-compiler=g++ --disable-tests --disable-benchmarks --disable-examples --disable-dumpimage
+          python waf configure --target-windows-64 --check-cxx-compiler=g++ --disable-tests --disable-benchmarks --disable-examples --disable-dumpimage --disable-mpeg2-transcode
           python waf build
 
       # A Windows libdcp looks for xsd, tags and ratings in the parent of the directory that
