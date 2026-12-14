@@ -34,6 +34,8 @@
 
 #include "common.h"
 #include "dcp_assert.h"
+#include "decrypted_kdm.h"
+#include "encrypted_kdm.h"
 #include "filesystem.h"
 #include "html_formatter.h"
 #ifdef LIBDCP_HAVE_HARU
@@ -48,7 +50,9 @@
 #include <boost/filesystem.hpp>
 #include <boost/optional.hpp>
 #include <getopt.h>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <cstdlib>
 
 
@@ -67,9 +71,12 @@ using namespace boost::placeholders;
 static void
 help (string n)
 {
-	cerr << "Syntax: " << n << " [OPTION] <DCP>\n"
+	cerr << "Syntax: " << n << " [OPTION] <DCP> [<DCP>...]\n"
+	     << "  Give a VF and its OV together to resolve the VF's references to the OV.\n"
 	     << "  -V, --version                                show libdcp version\n"
 	     << "  -h, --help                                   show this help\n"
+	     << "  --kdm <file>                                 KDM to decrypt encrypted assets (may be given more than once)\n"
+	     << "  --private-key <file>                         private key to decrypt the KDMs (required with --kdm)\n"
 	     << "  --ignore-missing-assets                      don't give errors about missing assets\n"
 	     << "  --ignore-bv21-smpte                          don't give the SMPTE Bv2.1 error about a DCP not being SMPTE\n"
 	     << "  --no-asset-hash-check                        don't check asset hashes\n"
@@ -115,6 +122,21 @@ location_name(dcp::VerificationNote::Location location)
 }
 
 
+/** Read a whole file with a stream rather than dcp::file_to_string, which needs the file's size,
+ *  so that a pipe such as --private-key <(command) also works.
+ */
+static
+optional<string>
+read_file(string const& filename)
+{
+	std::ifstream file(filename, std::ios::binary);
+	if (!file) {
+		return {};
+	}
+	return string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+
 int
 main (int argc, char* argv[])
 {
@@ -124,6 +146,8 @@ main (int argc, char* argv[])
 	bool ignore_bv21_smpte = false;
 	bool quiet = false;
 	boost::optional<boost::filesystem::path> report_filename;
+	vector<string> kdm_filenames;
+	optional<string> private_key_filename;
 
 	dcp::VerificationOptions verification_options;
 
@@ -138,10 +162,12 @@ main (int argc, char* argv[])
 			{ "no-picture-details-check", no_argument, 0, 'E' },
 			{ "asset-hash-check-maximum-size", required_argument, 0, 'D' },
 			{ "quiet", no_argument, 0, 'q' },
+			{ "kdm", required_argument, 0, 'K' },
+			{ "private-key", required_argument, 0, 'P' },
 			{ 0, 0, 0, 0 }
 		};
 
-		int c = getopt_long (argc, argv, "VhABCD:Eqo:", long_options, &option_index);
+		int c = getopt_long (argc, argv, "VhABCD:Eqo:K:P:", long_options, &option_index);
 
 		if (c == -1) {
 			break;
@@ -177,6 +203,12 @@ main (int argc, char* argv[])
 		case 'o':
 			report_filename = optarg;
 			break;
+		case 'K':
+			kdm_filenames.push_back(optarg);
+			break;
+		case 'P':
+			private_key_filename = optarg;
+			break;
 		}
 	}
 
@@ -185,9 +217,41 @@ main (int argc, char* argv[])
 		exit (EXIT_FAILURE);
 	}
 
-	if (!dcp::filesystem::exists(argv[optind])) {
-		cerr << argv[0] << ": DCP " << argv[optind] << " not found.\n";
+	vector<boost::filesystem::path> directories;
+	for (int i = optind; i < argc; ++i) {
+		if (!dcp::filesystem::exists(argv[i])) {
+			cerr << argv[0] << ": DCP " << argv[i] << " not found.\n";
+			exit (EXIT_FAILURE);
+		}
+		directories.push_back(argv[i]);
+	}
+
+	if (!kdm_filenames.empty() && !private_key_filename) {
+		cerr << argv[0] << ": --kdm needs --private-key.\n";
 		exit (EXIT_FAILURE);
+	}
+
+	vector<dcp::DecryptedKDM> kdms;
+	if (!kdm_filenames.empty()) {
+		/* Never print the key: only its filename */
+		auto const private_key = read_file(*private_key_filename);
+		if (!private_key) {
+			cerr << argv[0] << ": could not read private key " << *private_key_filename << ".\n";
+			exit (EXIT_FAILURE);
+		}
+		for (auto const& filename: kdm_filenames) {
+			auto const kdm = read_file(filename);
+			if (!kdm) {
+				cerr << argv[0] << ": could not read KDM " << filename << ".\n";
+				exit (EXIT_FAILURE);
+			}
+			try {
+				kdms.push_back(dcp::DecryptedKDM(dcp::EncryptedKDM(*kdm), *private_key));
+			} catch (std::exception& e) {
+				cerr << argv[0] << ": could not decrypt KDM " << filename << ": " << e.what() << "\n";
+				exit (EXIT_FAILURE);
+			}
+		}
 	}
 
 	auto stage = [quiet](string s, optional<boost::filesystem::path> path) {
@@ -222,9 +286,7 @@ main (int argc, char* argv[])
 		cout.flush();
 	};
 
-	vector<boost::filesystem::path> directories;
-	directories.push_back (argv[optind]);
-	auto result = dcp::verify(directories, {}, stage, progress, verification_options);
+	auto result = dcp::verify(directories, kdms, stage, progress, verification_options);
 	result.notes = dcp::filter_notes(result.notes, ignore_missing_assets, ignore_bv21_smpte);
 
 	if (!quiet) {

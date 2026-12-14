@@ -129,6 +129,8 @@ public:
 
 	std::vector<VerificationNote>& notes;
 	std::shared_ptr<const DCP> dcp;
+	/** All the DCPs being verified that could be read, including `dcp` */
+	std::vector<std::shared_ptr<const DCP>> dcps;
 	std::shared_ptr<const CPL> cpl;
 	boost::optional<int> reel_index;
 	boost::optional<std::string> asset_id;

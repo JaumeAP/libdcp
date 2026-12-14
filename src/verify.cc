@@ -409,17 +409,30 @@ verify_asset(
 		context.progress(float(done) / total);
 	});
 
-	auto pkls = context.dcp->pkls();
 	/* We've read this DCP in so it must have at least one PKL */
-	DCP_ASSERT (!pkls.empty());
+	DCP_ASSERT (!context.dcp->pkls().empty());
 
 	auto asset = reel_file_asset->asset_ref().asset();
 
-	optional<string> maybe_pkl_hash;
-	for (auto i: pkls) {
-		maybe_pkl_hash = i->hash (reel_file_asset->asset_ref()->id());
+	auto find_pkl_hash = [reel_file_asset](shared_ptr<const DCP> dcp) -> optional<string> {
+		for (auto pkl: dcp->pkls()) {
+			if (auto hash = pkl->hash(reel_file_asset->asset_ref()->id())) {
+				return hash;
+			}
+		}
+		return {};
+	};
+
+	/* Look in this DCP's PKLs first, then in those of the other DCPs being verified,
+	 * since a VF's CPL can refer to assets in an OV.
+	 */
+	auto maybe_pkl_hash = find_pkl_hash(context.dcp);
+	for (auto dcp: context.dcps) {
 		if (maybe_pkl_hash) {
 			break;
+		}
+		if (dcp != context.dcp) {
+			maybe_pkl_hash = find_pkl_hash(dcp);
 		}
 	}
 
@@ -1884,6 +1897,10 @@ dcp::verify (
 		dcps.push_back (make_shared<DCP>(i));
 	}
 
+	/* Read every DCP first, so that a VF's references to assets in an OV can be resolved
+	 * when both are being verified.
+	 */
+	vector<shared_ptr<DCP>> read_dcps;
 	for (auto dcp: dcps) {
 		stage ("Checking DCP", dcp->directory());
 
@@ -1910,16 +1927,53 @@ dcp::verify (
 			context.add_note(VerificationNote(VerificationNote::Code::FAILED_READ).set_error(e.what()));
 		}
 
-		if (!carry_on) {
-			continue;
+		if (carry_on) {
+			read_dcps.push_back(dcp);
 		}
+	}
+
+	if (read_dcps.size() > 1) {
+		/* Take each DCP's own assets before resolving anything, so that only those are offered to the others */
+		vector<vector<shared_ptr<Asset>>> own_assets;
+		set<string> own_asset_ids;
+		for (auto dcp: read_dcps) {
+			own_assets.push_back(dcp->assets(true));
+			for (auto asset: own_assets.back()) {
+				own_asset_ids.insert(asset->id());
+			}
+		}
+
+		for (size_t i = 0; i < read_dcps.size(); ++i) {
+			vector<shared_ptr<Asset>> other_assets;
+			for (size_t j = 0; j < read_dcps.size(); ++j) {
+				if (j != i) {
+					add_to_container(other_assets, own_assets[j]);
+				}
+			}
+			read_dcps[i]->resolve_refs(other_assets);
+		}
+
+		/* An asset which reading a DCP reported as external is no longer external if another DCP has it */
+		notes.erase(
+			std::remove_if(notes.begin(), notes.end(), [&own_asset_ids](VerificationNote const& note) {
+				return note.code() == VerificationNote::Code::EXTERNAL_ASSET && note.asset_id() && own_asset_ids.count(*note.asset_id());
+			}),
+			notes.end()
+			);
+	}
+
+	for (auto dcp: read_dcps) {
+		context.dcps.push_back(dcp);
+		for (auto kdm: kdms) {
+			dcp->add(kdm);
+		}
+	}
+
+	for (auto dcp: read_dcps) {
+		context.dcp = dcp;
 
 		if (dcp->standard() != Standard::SMPTE) {
 			notes.push_back({VerificationNote::Code::INVALID_STANDARD});
-		}
-
-		for (auto kdm: kdms) {
-			dcp->add(kdm);
 		}
 
 		for (auto cpl: dcp->cpls()) {

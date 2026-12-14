@@ -6034,8 +6034,8 @@ BOOST_AUTO_TEST_CASE(verify_vf_with_open_subtitle_in_another_dcp)
 }
 
 
-/** An OV and a VF verified together: the problems in the closed captions are reported (once, for the OV)
- *  and verifying the VF does not throw.
+/** An OV and a VF verified together: the VF's reference to the closed captions in the OV is resolved, so
+ *  it is not reported as external, and the problems in the closed captions are reported for both CPLs.
  */
 BOOST_AUTO_TEST_CASE(verify_vf_and_ov_with_closed_caption_problem)
 {
@@ -6051,8 +6051,118 @@ BOOST_AUTO_TEST_CASE(verify_vf_and_ov_with_closed_caption_problem)
 		return std::count_if(notes.begin(), notes.end(), [code](dcp::VerificationNote const& n) { return n.code() == code; });
 	};
 
-	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::INVALID_CLOSED_CAPTION_LINE_LENGTH), 1);
-	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::EXTERNAL_ASSET), 1);
+	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::INVALID_CLOSED_CAPTION_LINE_LENGTH), 2);
+	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::EXTERNAL_ASSET), 0);
+}
+
+
+/** Make an OV in `ov_dir` with one reel of picture and sound (encrypted with `key` if given), and then a VF in
+ *  `vf_dir` whose CPL refers to that picture and sound without including them.
+ *  @return the CPLs of the OV and of the VF.
+ */
+static
+std::pair<shared_ptr<dcp::CPL>, shared_ptr<dcp::CPL>>
+make_vf_referring_to_picture_and_sound(path ov_dir, path vf_dir, optional<dcp::Key> key)
+{
+	prepare_directory(ov_dir);
+	auto picture = simple_picture(ov_dir, "", 24, key);
+	auto sound = simple_sound(ov_dir, "", dcp::MXFMetadata(), "en-US", 24, 48000, key);
+
+	auto signer = make_shared<dcp::CertificateChain>(dcp::file_to_string("test/data/certificate_chain"));
+	signer->set_key(dcp::file_to_string("test/data/private.key"));
+
+	auto write = [picture, sound, signer](path dir) {
+		auto reel = make_shared<dcp::Reel>();
+		reel->add(make_shared<dcp::ReelMonoPictureAsset>(picture, 0));
+		reel->add(make_shared<dcp::ReelSoundAsset>(sound, 0));
+		reel->add(simple_markers());
+		auto cpl = make_shared<dcp::CPL>("hello", dcp::ContentKind::TRAILER, dcp::Standard::SMPTE);
+		cpl->add(reel);
+		auto dcp = make_shared<dcp::DCP>(dir);
+		dcp->add(cpl);
+		dcp->set_annotation_text("hello");
+		dcp->write_xml(signer);
+		return cpl;
+	};
+
+	auto ov_cpl = write(ov_dir);
+	prepare_directory(vf_dir);
+	auto vf_cpl = write(vf_dir);
+	return { ov_cpl, vf_cpl };
+}
+
+
+static
+std::ptrdiff_t
+count_notes(vector<dcp::VerificationNote> const& notes, dcp::VerificationNote::Code code, optional<string> cpl_id = {})
+{
+	return std::count_if(notes.begin(), notes.end(), [code, cpl_id](dcp::VerificationNote const& n) {
+		return n.code() == code && (!cpl_id || n.cpl_id() == cpl_id);
+	});
+}
+
+
+/** A VF verified with its OV: the VF's picture and sound are found in the OV and checked through the VF
+ *  (their hashes coming from the OV's PKL), and nothing is reported as external.
+ */
+BOOST_AUTO_TEST_CASE(verify_vf_with_picture_and_sound_in_ov)
+{
+	auto const ov_dir = path("build/test/verify_vf_with_picture_and_sound_in_ov_ov");
+	auto const vf_dir = path("build/test/verify_vf_with_picture_and_sound_in_ov_vf");
+	auto cpls = make_vf_referring_to_picture_and_sound(ov_dir, vf_dir, {});
+	auto vf_cpl = cpls.second;
+
+	using VC = dcp::VerificationNote::Code;
+
+	/* On its own the VF's picture and sound are external */
+	auto notes = dcp::verify({vf_dir}, {}, &stage, &progress, {}, xsd_test).notes;
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::EXTERNAL_ASSET), 2);
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::CORRECT_PICTURE_HASH), 0);
+
+	/* With the OV, VF first so that the shared assets are checked through the VF's CPL */
+	BOOST_REQUIRE_NO_THROW(notes = dcp::verify({vf_dir, ov_dir}, {}, &stage, &progress, {}, xsd_test).notes);
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::EXTERNAL_ASSET), 0);
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::MISSING_ASSET), 0);
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::CORRECT_PICTURE_HASH, vf_cpl->id()), 1);
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::VALID_PICTURE_FRAME_SIZES_IN_BYTES, vf_cpl->id()), 1);
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::INCORRECT_PICTURE_HASH), 0);
+	BOOST_CHECK_EQUAL(count_notes(notes, VC::INCORRECT_SOUND_HASH), 0);
+}
+
+
+/** An encrypted VF verified with its OV and a KDM for the VF: the picture details are checked */
+BOOST_AUTO_TEST_CASE(verify_encrypted_vf_with_ov_and_kdm)
+{
+	auto const ov_dir = path("build/test/verify_encrypted_vf_with_ov_and_kdm_ov");
+	auto const vf_dir = path("build/test/verify_encrypted_vf_with_ov_and_kdm_vf");
+	dcp::Key key;
+	auto cpls = make_vf_referring_to_picture_and_sound(ov_dir, vf_dir, key);
+	auto vf_cpl = cpls.second;
+
+	dcp::DecryptedKDM kdm(vf_cpl, key, dcp::LocalTime(), dcp::LocalTime(), "", "", "");
+
+	using VC = dcp::VerificationNote::Code;
+
+	/* The J2K codestream of an encrypted picture is checked only if the asset has its key */
+	auto vf_picture_key = [](dcp::VerificationResult const& result) {
+		BOOST_REQUIRE(!result.dcps.empty());
+		auto picture = result.dcps[0]->cpls()[0]->reels()[0]->main_picture();
+		BOOST_REQUIRE(picture->asset_ref().resolved());
+		auto asset = dynamic_pointer_cast<dcp::MonoJ2KPictureAsset>(picture->asset());
+		BOOST_REQUIRE(asset);
+		BOOST_CHECK(asset->encrypted());
+		return asset->key();
+	};
+
+	auto without_kdm = dcp::verify({vf_dir, ov_dir}, {}, &stage, &progress, {}, xsd_test);
+	BOOST_CHECK(!vf_picture_key(without_kdm));
+
+	dcp::VerificationResult with_kdm;
+	BOOST_REQUIRE_NO_THROW(with_kdm = dcp::verify({vf_dir, ov_dir}, { kdm }, &stage, &progress, {}, xsd_test));
+	BOOST_CHECK(vf_picture_key(with_kdm) == key);
+	BOOST_CHECK_EQUAL(count_notes(with_kdm.notes, VC::VALID_PICTURE_FRAME_SIZES_IN_BYTES, vf_cpl->id()), 1);
+	BOOST_CHECK_EQUAL(count_notes(with_kdm.notes, VC::CORRECT_PICTURE_HASH, vf_cpl->id()), 1);
+	BOOST_CHECK_EQUAL(count_notes(with_kdm.notes, VC::EXTERNAL_ASSET), 0);
 }
 
 
