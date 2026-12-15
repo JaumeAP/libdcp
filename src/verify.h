@@ -597,6 +597,11 @@ public:
 		 *  file contains the PKL filename
 		 */
 		INVALID_PKL_NAMESPACE,
+		/** A SMPTE CPL has Atmos, so its sound carries the FSK sync signal on channel 14, but its
+		 *  _<MainSoundConfiguration>_ does not label channel 14 FSKSync [SMPTE ST 429-19:2019 6.4]
+		 *  file contains the CPL filename
+		 */
+		MISSING_FSK_SYNC_LABEL,
 	};
 
 	VerificationNote(Code code)
