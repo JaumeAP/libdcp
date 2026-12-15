@@ -1719,6 +1719,12 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 					).set_error(fmt::format("MainSoundConfiguration has {} channels but sound assets have {}", msc->channels(), *context.audio_channels))
 				);
 			}
+			auto const reels = cpl->reels();
+			auto const has_atmos = std::any_of(reels.begin(), reels.end(), [](shared_ptr<const Reel> reel) { return static_cast<bool>(reel->atmos()); });
+			auto const sync = static_cast<int>(Channel::SYNC_SIGNAL);
+			if (msc->valid() && has_atmos && sync < msc->channels() && msc->mapping(sync) != Channel::SYNC_SIGNAL) {
+				context.add_note(VerificationNote::Code::MISSING_FSK_SYNC_LABEL, cpl->file().get());
+			}
 		}
 
 		if (have_main_subtitle && have_no_main_subtitle) {
@@ -2229,6 +2235,8 @@ dcp::note_to_string(VerificationNote note, function<string (string)> process_str
 		return compose("The CPL %1 has no <ContentVersion> tag", note.cpl_id().get());
 	case VerificationNote::Code::INVALID_PKL_NAMESPACE:
 		return compose("The namespace %1 in PKL %2 is invalid", *note.xml_namespace(), note.file()->filename());
+	case VerificationNote::Code::MISSING_FSK_SYNC_LABEL:
+		return compose("The CPL %1 has Atmos, so its sound carries the FSK sync signal on channel 14, but its <MainSoundConfiguration> does not label channel 14 FSKSync", filename());
 	}
 
 	return "";
@@ -2300,6 +2308,7 @@ dcp::VerificationNote::type() const
 	case Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_2K:
 	case Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_4K:
 	case Code::MISSING_JPEG2000_TLM_MARKER:
+	case Code::MISSING_FSK_SYNC_LABEL:
 		return Type::BV21_ERROR;
 	case Code::DUPLICATE_ASSET_ID_IN_ASSETMAP:
 	case Code::DUPLICATE_ASSET_ID_IN_PKL:

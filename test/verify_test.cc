@@ -33,6 +33,8 @@
 
 
 #include "combine.h"
+#include "atmos_asset.h"
+#include "atmos_asset_writer.h"
 #include "compose.hpp"
 #include "cpl.h"
 #include "dcp.h"
@@ -44,6 +46,7 @@
 #include "openjpeg_image.h"
 #include "raw_convert.h"
 #include "reel.h"
+#include "reel_atmos_asset.h"
 #include "reel_interop_text_asset.h"
 #include "reel_markers_asset.h"
 #include "reel_mono_picture_asset.h"
@@ -5372,6 +5375,60 @@ BOOST_AUTO_TEST_CASE(verify_invalid_main_sound_configuration)
 				canonical(find_cpl(path))
 				).set_cpl_id(cpl->id()).set_error("MainSoundConfiguration has 6 channels but sound assets have 2"),
 		});
+}
+
+
+/** @return the number of MISSING_FSK_SYNC_LABEL notes for a 14-channel DCP with the given MainSoundConfiguration */
+static
+int
+fsk_sync_label_notes(string name, string main_sound_configuration, bool atmos)
+{
+	auto const path = boost::filesystem::path("build/test") / name;
+	auto constexpr frames = 24;
+
+	boost::filesystem::remove_all(path);
+	boost::filesystem::create_directories(path);
+	auto dcp = make_shared<dcp::DCP>(path);
+	auto cpl = make_shared<dcp::CPL>("hello", dcp::ContentKind::TRAILER, dcp::Standard::SMPTE);
+	cpl->set_annotation_text(string{"hello"});
+	cpl->set_main_sound_configuration(dcp::MainSoundConfiguration(main_sound_configuration));
+	cpl->set_main_sound_sample_rate(48000);
+	cpl->set_main_picture_stored_area(dcp::Size(1998, 1080));
+	cpl->set_main_picture_active_area(dcp::Size(1998, 1080));
+	cpl->set_version_number(1);
+
+	auto reel = make_shared<dcp::Reel>(
+		make_shared<dcp::ReelMonoPictureAsset>(simple_picture(path, "1", frames, {}), 0),
+		make_shared<dcp::ReelSoundAsset>(simple_sound(path, "1", dcp::MXFMetadata(), "en-US", frames, 48000, {}, 14), 0)
+		);
+	if (atmos) {
+		auto asset = make_shared<dcp::AtmosAsset>(dcp::Fraction(24, 1), 0, 10, 118, 1);
+		auto writer = asset->start_write(path / "atmos.mxf");
+		std::vector<uint8_t> const frame(1024, 0);
+		for (int i = 0; i < frames; ++i) {
+			writer->write(frame.data(), static_cast<int>(frame.size()));
+		}
+		writer->finalize();
+		reel->add(make_shared<dcp::ReelAtmosAsset>(asset, 0));
+	}
+	cpl->add(reel);
+	dcp->add(cpl);
+	dcp->set_annotation_text("hello");
+	dcp->write_xml();
+
+	auto const notes = dcp::verify({path}, {}, &stage, &progress, {}, xsd_test).notes;
+	return static_cast<int>(std::count_if(notes.begin(), notes.end(), [](dcp::VerificationNote const& note) {
+		return note.code() == dcp::VerificationNote::Code::MISSING_FSK_SYNC_LABEL;
+	}));
+}
+
+
+/* SMPTE ST 429-19 6.4: with Atmos, channel 14 carries the FSK sync signal and must be labelled FSKSync */
+BOOST_AUTO_TEST_CASE(verify_missing_fsk_sync_label)
+{
+	BOOST_CHECK_EQUAL(fsk_sync_label_notes("verify_missing_fsk_sync_label", "51/L,R,C,LFE,Ls,Rs,-,-,-,-,-,-,-,-", true), 1);
+	BOOST_CHECK_EQUAL(fsk_sync_label_notes("verify_present_fsk_sync_label", "51/L,R,C,LFE,Ls,Rs,-,-,-,-,-,-,-,FSKSync", true), 0);
+	BOOST_CHECK_EQUAL(fsk_sync_label_notes("verify_fsk_sync_label_without_atmos", "51/L,R,C,LFE,Ls,Rs,-,-,-,-,-,-,-,-", false), 0);
 }
 
 
