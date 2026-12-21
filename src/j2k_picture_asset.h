@@ -91,6 +91,16 @@ protected:
 		uint8_t const * data_A, unsigned int size_A, uint8_t const * data_B, unsigned int size_B
 		) const;
 
+	/** Compare frames 0 .. frames-1 of this asset with the frames of another asset.
+	 *  @param compare_frame Called with a frame index and the note handler for that frame; returns
+	 *  false if the frame differs or cannot be read.
+	 *  @return true if every frame matches
+	 */
+	bool compare_frames (
+		int frames, int other_frames, EqualityOptions const& opt, NoteHandler note,
+		boost::function<bool (int, NoteHandler)> const& compare_frame
+		) const;
+
 	bool descriptor_equals (
 		ASDCP::JP2K::PictureDescriptor const & a,
 		ASDCP::JP2K::PictureDescriptor const & b,

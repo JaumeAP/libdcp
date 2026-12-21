@@ -43,6 +43,7 @@
 
 #include "types.h"
 #include "util.h"
+#include <memory>
 
 
 struct opj_image;
@@ -58,8 +59,11 @@ namespace dcp {
 class OpenJPEGImage
 {
 public:
-	/** Construct an OpenJPEGImage, taking ownership of the opj_image_t */
-	explicit OpenJPEGImage (opj_image_t *);
+	/** Owner of an opj_image_t, released with opj_image_destroy() */
+	using Ptr = std::unique_ptr<opj_image_t, void (*)(opj_image_t*)>;
+
+	/** Construct an OpenJPEGImage, taking ownership of the opj_image_t, which must have 3 components */
+	explicit OpenJPEGImage (Ptr);
 
 	explicit OpenJPEGImage (OpenJPEGImage const & other);
 

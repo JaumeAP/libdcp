@@ -40,25 +40,18 @@
 #include "dcp_assert.h"
 #include "equality_options.h"
 #include "exceptions.h"
-#include "filesystem.h"
+#include "j2k_mxf_open.h"
 #include "mono_j2k_picture_asset.h"
 #include "mono_j2k_picture_asset_reader.h"
 #include "mono_j2k_picture_asset_writer.h"
 #include "mono_j2k_picture_frame.h"
 #include <asdcp/AS_DCP.h>
 #include <asdcp/KM_fileio.h>
-#include <fmt/format.h>
-#include <boost/bind/bind.hpp>
 
 
 using std::dynamic_pointer_cast;
-using std::list;
-using std::pair;
 using std::shared_ptr;
 using std::string;
-#if BOOST_VERSION >= 106100
-using namespace boost::placeholders;
-#endif
 using namespace dcp;
 
 
@@ -67,24 +60,10 @@ MonoJ2KPictureAsset::MonoJ2KPictureAsset (boost::filesystem::path file)
 {
 	Kumu::FileReaderFactory factory;
 	ASDCP::JP2K::MXFReader reader(factory);
-	auto r = reader.OpenRead(dcp::filesystem::fix_long_path(file).string().c_str());
-	if (ASDCP_FAILURE(r)) {
-		boost::throw_exception (MXFFileError("could not open MXF file for reading", file.string(), r));
-	}
+	open_j2k_mxf (reader, file);
 
-	ASDCP::JP2K::PictureDescriptor desc;
-	if (ASDCP_FAILURE (reader.FillPictureDescriptor(desc))) {
-		boost::throw_exception (ReadError("could not read video MXF information"));
-	}
-
-	read_picture_descriptor (desc);
-
-	ASDCP::WriterInfo info;
-	if (ASDCP_FAILURE (reader.FillWriterInfo (info))) {
-		boost::throw_exception (ReadError("could not read video MXF information"));
-	}
-
-	_id = read_writer_info (info);
+	read_picture_descriptor (j2k_picture_descriptor (reader));
+	_id = read_writer_info (j2k_writer_info (reader));
 }
 
 
@@ -95,93 +74,44 @@ MonoJ2KPictureAsset::MonoJ2KPictureAsset (Fraction edit_rate, Standard standard)
 }
 
 
-static void
-storing_note_handler (list<pair<NoteType, string>>& notes, NoteType t, string s)
-{
-	notes.push_back (make_pair (t, s));
-}
-
-
 bool
 MonoJ2KPictureAsset::equals(shared_ptr<const Asset> other, EqualityOptions const& opt, NoteHandler note) const
 {
-	if (!dynamic_pointer_cast<const MonoJ2KPictureAsset>(other)) {
+	auto other_picture = dynamic_pointer_cast<const MonoJ2KPictureAsset>(other);
+	if (!other_picture) {
 		return false;
 	}
 
 	Kumu::FileReaderFactory factory;
 	ASDCP::JP2K::MXFReader reader_A(factory);
 	DCP_ASSERT (_file);
-	auto r = reader_A.OpenRead(dcp::filesystem::fix_long_path(*_file).string().c_str());
-	if (ASDCP_FAILURE(r)) {
-		boost::throw_exception (MXFFileError("could not open MXF file for reading", _file->string(), r));
-	}
+	open_j2k_mxf (reader_A, *_file);
 
 	ASDCP::JP2K::MXFReader reader_B(factory);
 	DCP_ASSERT (other->file ());
-	r = reader_B.OpenRead(dcp::filesystem::fix_long_path(*other->file()).string().c_str());
-	if (ASDCP_FAILURE (r)) {
-		boost::throw_exception (MXFFileError ("could not open MXF file for reading", other->file()->string(), r));
-	}
+	open_j2k_mxf (reader_B, *other->file());
 
-	ASDCP::JP2K::PictureDescriptor desc_A;
-	if (ASDCP_FAILURE (reader_A.FillPictureDescriptor (desc_A))) {
-		boost::throw_exception (ReadError ("could not read video MXF information"));
-	}
-	ASDCP::JP2K::PictureDescriptor desc_B;
-	if (ASDCP_FAILURE (reader_B.FillPictureDescriptor (desc_B))) {
-		boost::throw_exception (ReadError ("could not read video MXF information"));
-	}
-
+	auto const desc_A = j2k_picture_descriptor (reader_A);
+	auto const desc_B = j2k_picture_descriptor (reader_B);
 	if (!descriptor_equals (desc_A, desc_B, note)) {
 		return false;
 	}
 
-	auto other_picture = dynamic_pointer_cast<const MonoJ2KPictureAsset> (other);
-	DCP_ASSERT (other_picture);
+	auto const reader = start_read ();
+	auto const other_reader = other_picture->start_read ();
 
-	bool result = true;
-
-	auto reader = start_read ();
-	auto other_reader = other_picture->start_read ();
-
-#ifdef LIBDCP_OPENMP
-#pragma omp parallel for
-#endif
-
-	for (int i = 0; i < _intrinsic_duration; ++i) {
-		if (i >= other_picture->intrinsic_duration()) {
-			result = false;
-		}
-
-		if (result || opt.keep_going) {
-
-			auto frame_A = reader->get_frame (i);
-			auto frame_B = other_reader->get_frame (i);
-
-			list<pair<NoteType, string>> notes;
-
-			if (!frame_buffer_equals (
-				    i, opt, bind (&storing_note_handler, boost::ref(notes), _1, _2),
-				    frame_A->data(), frame_A->size(),
-				    frame_B->data(), frame_B->size()
-				    )) {
-				result = false;
-			}
-
-#ifdef LIBDCP_OPENMP
-#pragma omp critical
-#endif
-			{
-				note(NoteType::PROGRESS, fmt::format("Compared video frame {} of {}", i, _intrinsic_duration));
-				for (auto const& i: notes) {
-					note (i.first, i.second);
-				}
-			}
-		}
-	}
-
-	return result;
+	/* The frames are read one after another: a reader keeps its position in the file, so it cannot be shared between threads */
+	return compare_frames (
+		_intrinsic_duration, other_picture->intrinsic_duration(), opt, note,
+		[&](int i, NoteHandler frame_note) {
+			auto const frame_A = reader->get_frame (i);
+			auto const frame_B = other_reader->get_frame (i);
+			return frame_buffer_equals (
+				i, opt, frame_note,
+				frame_A->data(), frame_A->size(),
+				frame_B->data(), frame_B->size()
+				);
+		});
 }
 
 
@@ -226,4 +156,3 @@ MonoJ2KPictureAsset::can_be_read() const
 
 	return true;
 }
-

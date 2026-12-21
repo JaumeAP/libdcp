@@ -40,16 +40,9 @@
 #include "crypto_context.h"
 #include "dcp_assert.h"
 #include "exceptions.h"
-#include "mono_j2k_picture_asset_writer.h"
 #include "j2k_picture_asset.h"
-#include "warnings.h"
-LIBDCP_DISABLE_WARNINGS
-#include <asdcp/AS_DCP.h>
-#include <asdcp/KM_fileio.h>
-LIBDCP_ENABLE_WARNINGS
-
-
-#include "j2k_picture_asset_writer_common.cc"
+#include "j2k_picture_asset_writer_common.h"
+#include "mono_j2k_picture_asset_writer.h"
 
 
 using std::string;
@@ -76,12 +69,7 @@ MonoJ2KPictureAssetWriter::MonoJ2KPictureAssetWriter (J2KPictureAsset* asset, bo
 
 MonoJ2KPictureAssetWriter::~MonoJ2KPictureAssetWriter()
 {
-	try {
-		/* Last-resort finalization to close the file, at least */
-		if (!_finalized) {
-			_state->mxf_writer.Finalize();
-		}
-	} catch (...) {}
+	finalize_on_destruction (_state->mxf_writer, _finalized);
 }
 
 
@@ -102,22 +90,14 @@ MonoJ2KPictureAssetWriter::write (uint8_t const * data, int size)
 		start (data, size);
 	}
 
- 	if (ASDCP_FAILURE (_state->j2k_parser.OpenReadFrame(data, size, _state->frame_buffer))) {
- 		boost::throw_exception (MiscError ("could not parse J2K frame"));
- 	}
+	parse_frame (*_state, data, size);
 
-	_state->frame_buffer.PlaintextOffset(0);
-
-	uint64_t const before_offset = _state->mxf_writer.Tell ();
-
-	string hash;
-	auto const r = _state->mxf_writer.WriteFrame (_state->frame_buffer, _crypto_context->context(), _crypto_context->hmac(), &hash);
-	if (ASDCP_FAILURE(r)) {
-		throw_from_asdcplib(r, _file, MXFFileError("error in writing video MXF", _file.string(), r));
-	}
+	auto info = write_frame_info (_state->mxf_writer, _file, [this](std::string* hash) {
+		return _state->mxf_writer.WriteFrame (_state->frame_buffer, _crypto_context->context(), _crypto_context->hmac(), hash);
+	});
 
 	++_frames_written;
-	return J2KFrameInfo(before_offset, _state->mxf_writer.Tell() - before_offset, hash);
+	return info;
 }
 
 
@@ -127,11 +107,7 @@ MonoJ2KPictureAssetWriter::fake_write(J2KFrameInfo const& info)
 	DCP_ASSERT (_started);
 	DCP_ASSERT (!_finalized);
 
-	auto r = _state->mxf_writer.FakeWriteFrame(info.size);
-	if (ASDCP_FAILURE(r)) {
-		throw_from_asdcplib(r, _file, MXFFileError("error in writing video MXF", _file.string(), r));
-	}
-
+	check_mxf (_state->mxf_writer.FakeWriteFrame(info.size), _file, "writing");
 	++_frames_written;
 }
 
@@ -140,10 +116,7 @@ bool
 MonoJ2KPictureAssetWriter::finalize ()
 {
 	if (_started) {
-		auto r = _state->mxf_writer.Finalize();
-		if (ASDCP_FAILURE(r)) {
-			throw_from_asdcplib(r, _file, MXFFileError("error in finalizing video MXF", _file.string(), r));
-		}
+		check_mxf (_state->mxf_writer.Finalize(), _file, "finalizing");
 	}
 
 	_picture_asset->_intrinsic_duration = _frames_written;

@@ -40,7 +40,7 @@
 #include "dcp_assert.h"
 #include "equality_options.h"
 #include "exceptions.h"
-#include "filesystem.h"
+#include "j2k_mxf_open.h"
 #include "stereo_j2k_picture_asset.h"
 #include "stereo_j2k_picture_asset_reader.h"
 #include "stereo_j2k_picture_asset_writer.h"
@@ -49,8 +49,6 @@
 
 
 using std::string;
-using std::pair;
-using std::make_pair;
 using std::shared_ptr;
 using std::dynamic_pointer_cast;
 using namespace dcp;
@@ -61,24 +59,10 @@ StereoJ2KPictureAsset::StereoJ2KPictureAsset (boost::filesystem::path file)
 {
 	Kumu::FileReaderFactory factory;
 	ASDCP::JP2K::MXFSReader reader(factory);
-	auto r = reader.OpenRead(dcp::filesystem::fix_long_path(file).string().c_str());
-	if (ASDCP_FAILURE(r)) {
-		boost::throw_exception (MXFFileError("could not open MXF file for reading", file.string(), r));
-	}
+	open_j2k_mxf (reader, file);
 
-	ASDCP::JP2K::PictureDescriptor desc;
-	if (ASDCP_FAILURE (reader.FillPictureDescriptor(desc))) {
-		boost::throw_exception (ReadError("could not read video MXF information"));
-	}
-
-	read_picture_descriptor (desc);
-
-	ASDCP::WriterInfo info;
-	if (ASDCP_FAILURE (reader.FillWriterInfo(info))) {
-		boost::throw_exception (ReadError("could not read video MXF information"));
-	}
-
-	_id = read_writer_info (info);
+	read_picture_descriptor (j2k_picture_descriptor (reader));
+	_id = read_writer_info (j2k_writer_info (reader));
 }
 
 
@@ -106,80 +90,51 @@ StereoJ2KPictureAsset::start_read () const
 bool
 StereoJ2KPictureAsset::equals(shared_ptr<const Asset> other, EqualityOptions const& opt, NoteHandler note) const
 {
+	auto other_picture = dynamic_pointer_cast<const StereoJ2KPictureAsset> (other);
+	if (!other_picture) {
+		return false;
+	}
+
 	Kumu::FileReaderFactory factory;
 	ASDCP::JP2K::MXFSReader reader_A(factory);
 	DCP_ASSERT (file());
-	auto r = reader_A.OpenRead(dcp::filesystem::fix_long_path(*file()).string().c_str());
-	if (ASDCP_FAILURE (r)) {
-		boost::throw_exception (MXFFileError ("could not open MXF file for reading", file()->string(), r));
-	}
+	open_j2k_mxf (reader_A, *file());
 
 	ASDCP::JP2K::MXFSReader reader_B(factory);
 	DCP_ASSERT (other->file());
-	r = reader_B.OpenRead(dcp::filesystem::fix_long_path(*other->file()).string().c_str());
-	if (ASDCP_FAILURE (r)) {
-		boost::throw_exception (MXFFileError ("could not open MXF file for reading", other->file()->string(), r));
-	}
+	open_j2k_mxf (reader_B, *other->file());
 
-	ASDCP::JP2K::PictureDescriptor desc_A;
-	if (ASDCP_FAILURE (reader_A.FillPictureDescriptor (desc_A))) {
-		boost::throw_exception (ReadError ("could not read video MXF information"));
-	}
-	ASDCP::JP2K::PictureDescriptor desc_B;
-	if (ASDCP_FAILURE (reader_B.FillPictureDescriptor (desc_B))) {
-		boost::throw_exception (ReadError ("could not read video MXF information"));
-	}
-
+	auto const desc_A = j2k_picture_descriptor (reader_A);
+	auto const desc_B = j2k_picture_descriptor (reader_B);
 	if (!descriptor_equals (desc_A, desc_B, note)) {
 		return false;
 	}
 
-	auto other_picture = dynamic_pointer_cast<const StereoJ2KPictureAsset> (other);
-	DCP_ASSERT (other_picture);
+	auto const reader = start_read ();
+	auto const other_reader = other_picture->start_read ();
 
-	auto reader = start_read ();
-	auto other_reader = other_picture->start_read ();
+	return compare_frames (
+		_intrinsic_duration, other_picture->intrinsic_duration(), opt, note,
+		[&](int i, NoteHandler frame_note) {
+			auto const frame_A = reader->get_frame (i);
+			auto const frame_B = other_reader->get_frame (i);
 
-	bool result = true;
-
-	for (int i = 0; i < _intrinsic_duration; ++i) {
-		shared_ptr<const StereoJ2KPictureFrame> frame_A;
-		shared_ptr<const StereoJ2KPictureFrame> frame_B;
-		try {
-			frame_A = reader->get_frame (i);
-			frame_B = other_reader->get_frame (i);
-		} catch (ReadError& e) {
-			/* If there was a problem reading the frame data we'll just assume
-			   the two frames are not equal.
-			*/
-			note (NoteType::ERROR, e.what ());
-			return false;
-		}
-
-		if (!frame_buffer_equals (
-			    i, opt, note,
-			    frame_A->left()->data(), frame_A->left()->size(),
-			    frame_B->left()->data(), frame_B->left()->size()
-			    )) {
-			result = false;
-			if (!opt.keep_going) {
-				return result;
+			auto const left = frame_buffer_equals (
+				i, opt, frame_note,
+				frame_A->left()->data(), frame_A->left()->size(),
+				frame_B->left()->data(), frame_B->left()->size()
+				);
+			if (!left && !opt.keep_going) {
+				return false;
 			}
-		}
 
-		if (!frame_buffer_equals (
-			    i, opt, note,
-			    frame_A->right()->data(), frame_A->right()->size(),
-			    frame_B->right()->data(), frame_B->right()->size()
-			    )) {
-			result = false;
-			if (!opt.keep_going) {
-				return result;
-			}
-		}
-	}
-
-	return result;
+			auto const right = frame_buffer_equals (
+				i, opt, frame_note,
+				frame_A->right()->data(), frame_A->right()->size(),
+				frame_B->right()->data(), frame_B->right()->size()
+				);
+			return left && right;
+		});
 }
 
 
@@ -202,4 +157,3 @@ StereoJ2KPictureAsset::can_be_read() const
 
 	return true;
 }
-

@@ -38,19 +38,13 @@
 
 
 #include "stereo_j2k_picture_asset_writer.h"
-#include "exceptions.h"
+#include "crypto_context.h"
 #include "dcp_assert.h"
 #include "j2k_picture_asset.h"
-#include "crypto_context.h"
-#include <asdcp/AS_DCP.h>
-#include <asdcp/KM_fileio.h>
-
-
-#include "j2k_picture_asset_writer_common.cc"
+#include "j2k_picture_asset_writer_common.h"
 
 
 using std::string;
-using std::shared_ptr;
 using namespace dcp;
 
 
@@ -70,12 +64,7 @@ StereoJ2KPictureAssetWriter::StereoJ2KPictureAssetWriter (J2KPictureAsset* mxf, 
 
 StereoJ2KPictureAssetWriter::~StereoJ2KPictureAssetWriter()
 {
-	try {
-		/* Last-resort finalization to close the file, at least */
-		if (!_finalized) {
-			_state->mxf_writer.Finalize();
-		}
-	} catch (...) {}
+	finalize_on_destruction (_state->mxf_writer, _finalized);
 }
 
 
@@ -84,6 +73,17 @@ StereoJ2KPictureAssetWriter::start (uint8_t const * data, int size)
 {
 	dcp::start (this, _state, _picture_asset, data, size);
 	_picture_asset->set_frame_rate (Fraction (_picture_asset->edit_rate().numerator * 2, _picture_asset->edit_rate().denominator));
+}
+
+
+/** Eyes alternate left, right, left...; a frame counts once its right eye has been written */
+void
+StereoJ2KPictureAssetWriter::advance_eye ()
+{
+	_next_eye = _next_eye == Eye::LEFT ? Eye::RIGHT : Eye::LEFT;
+	if (_next_eye == Eye::LEFT) {
+		++_frames_written;
+	}
 }
 
 
@@ -96,34 +96,21 @@ StereoJ2KPictureAssetWriter::write (uint8_t const * data, int size)
 		start (data, size);
 	}
 
- 	if (ASDCP_FAILURE (_state->j2k_parser.OpenReadFrame (data, size, _state->frame_buffer))) {
- 		boost::throw_exception (MiscError ("could not parse J2K frame"));
- 	}
+	parse_frame (*_state, data, size);
 
-	_state->frame_buffer.PlaintextOffset(0);
+	auto info = write_frame_info (_state->mxf_writer, _file, [this](std::string* hash) {
+		return _state->mxf_writer.WriteFrame (
+			_state->frame_buffer,
+			_next_eye == Eye::LEFT ? ASDCP::JP2K::SP_LEFT : ASDCP::JP2K::SP_RIGHT,
+			_crypto_context->context(),
+			_crypto_context->hmac(),
+			hash
+			);
+	});
 
-	uint64_t const before_offset = _state->mxf_writer.Tell ();
+	advance_eye ();
 
-	string hash;
-	auto r = _state->mxf_writer.WriteFrame (
-		_state->frame_buffer,
-		_next_eye == Eye::LEFT ? ASDCP::JP2K::SP_LEFT : ASDCP::JP2K::SP_RIGHT,
-		_crypto_context->context(),
-		_crypto_context->hmac(),
-		&hash
-		);
-
-	if (ASDCP_FAILURE (r)) {
-		throw_from_asdcplib(r, _file, MXFFileError("error in writing video MXF", _file.string(), r));
-	}
-
-	_next_eye = _next_eye == Eye::LEFT ? Eye::RIGHT : Eye::LEFT;
-
-	if (_next_eye == Eye::LEFT) {
-		++_frames_written;
-	}
-
-	return J2KFrameInfo(before_offset, _state->mxf_writer.Tell() - before_offset, hash);
+	return info;
 }
 
 
@@ -133,15 +120,13 @@ StereoJ2KPictureAssetWriter::fake_write(J2KFrameInfo const& info)
 	DCP_ASSERT (_started);
 	DCP_ASSERT (!_finalized);
 
-	auto r = _state->mxf_writer.FakeWriteFrame(info.size, _next_eye == Eye::LEFT ? ASDCP::JP2K::SP_LEFT : ASDCP::JP2K::SP_RIGHT);
-	if (ASDCP_FAILURE(r)) {
-		throw_from_asdcplib(r, _file, MXFFileError("error in writing video MXF", _file.string(), r));
-	}
+	check_mxf (
+		_state->mxf_writer.FakeWriteFrame(info.size, _next_eye == Eye::LEFT ? ASDCP::JP2K::SP_LEFT : ASDCP::JP2K::SP_RIGHT),
+		_file,
+		"writing"
+		);
 
-	_next_eye = _next_eye == Eye::LEFT ? Eye::RIGHT : Eye::LEFT;
-	if (_next_eye == Eye::LEFT) {
-		++_frames_written;
-	}
+	advance_eye ();
 }
 
 
@@ -149,10 +134,7 @@ bool
 StereoJ2KPictureAssetWriter::finalize ()
 {
 	if (_started) {
-		auto r = _state->mxf_writer.Finalize();
-		if (ASDCP_FAILURE(r)) {
-			throw_from_asdcplib(r, _file, MXFFileError("error in finalizing video MXF", _file.string(), r));
-		}
+		check_mxf (_state->mxf_writer.Finalize(), _file, "finalizing");
 	}
 
 	_picture_asset->_intrinsic_duration = _frames_written;

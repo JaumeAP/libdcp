@@ -44,14 +44,147 @@
 #include "dcp_assert.h"
 #include <openjpeg.h>
 #include <fmt/format.h>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <vector>
 
 
 using std::min;
 using std::pow;
 using std::string;
 using std::shared_ptr;
+using std::vector;
 using namespace dcp;
+
+
+namespace {
+
+
+/* Owners of the libopenjpeg handles, so that every exit path releases them */
+struct CodecDeleter {
+	void operator() (opj_codec_t* p) const {
+		opj_destroy_codec (p);
+	}
+};
+
+
+struct StreamDeleter {
+	void operator() (opj_stream_t* p) const {
+		opj_stream_destroy (p);
+	}
+};
+
+
+using Codec = std::unique_ptr<opj_codec_t, CodecDeleter>;
+using Stream = std::unique_ptr<opj_stream_t, StreamDeleter>;
+
+
+/** Bits that the patched openjpeg puts into errno to report a start-of-compression error */
+int const patched_openjpeg_error_bits = 0x61500;
+
+
+/** libopenjpeg reports errors through a callback that must not throw: the exception would unwind
+ *  through its C frames.  The callback records the first message instead and the caller throws it.
+ */
+void
+decompress_error_callback (char const * msg, void * data)
+{
+	auto& error = *static_cast<string*>(data);
+	if (error.empty()) {
+		error = msg;
+	}
+}
+
+
+void
+compress_error_callback (char const * msg, void * data)
+{
+	auto& error = *static_cast<string*>(data);
+	if (error.empty()) {
+		error = msg;
+	}
+}
+
+
+class ReadBuffer
+{
+public:
+	ReadBuffer (uint8_t const * data, int64_t size)
+		: _data (data)
+		, _size (size)
+		, _offset (0)
+	{}
+
+	static OPJ_SIZE_T read_function (void* buffer, OPJ_SIZE_T nb_bytes, void* data) {
+		return reinterpret_cast<ReadBuffer*>(data)->read (buffer, nb_bytes);
+	}
+
+	static void free_function (void* data) {
+		delete reinterpret_cast<ReadBuffer*>(data);
+	}
+
+private:
+	OPJ_SIZE_T read (void* buffer, OPJ_SIZE_T nb_bytes)
+	{
+		int64_t N = min (nb_bytes, _size - _offset);
+		memcpy (buffer, _data + _offset, N);
+		_offset += N;
+		return N;
+	}
+
+	uint8_t const * _data;
+	OPJ_SIZE_T _size;
+	OPJ_SIZE_T _offset;
+};
+
+
+class WriteBuffer
+{
+public:
+	static OPJ_SIZE_T write_function (void* buffer, OPJ_SIZE_T nb_bytes, void* data) {
+		return reinterpret_cast<WriteBuffer*>(data)->write(buffer, nb_bytes);
+	}
+
+	static OPJ_BOOL seek_function (OPJ_OFF_T nb_bytes, void* data) {
+		return reinterpret_cast<WriteBuffer*>(data)->seek(nb_bytes);
+	}
+
+	static void free_function (void* data) {
+		delete reinterpret_cast<WriteBuffer*>(data);
+	}
+
+	ArrayData data () const
+	{
+		return _data;
+	}
+
+private:
+	OPJ_SIZE_T write (void* buffer, OPJ_SIZE_T nb_bytes)
+	{
+		auto const new_offset = _offset + nb_bytes;
+		if (new_offset > OPJ_SIZE_T(_data.size())) {
+			_data.set_size(new_offset);
+		}
+		memcpy(_data.data() + _offset, buffer, nb_bytes);
+		_offset = new_offset;
+		return nb_bytes;
+	}
+
+	OPJ_BOOL seek (OPJ_SIZE_T nb_bytes)
+	{
+		_offset = nb_bytes;
+		return OPJ_TRUE;
+	}
+
+	ArrayData _data;
+	OPJ_SIZE_T _offset = 0;
+};
+
+
+}
 
 
 shared_ptr<dcp::OpenJPEGImage>
@@ -65,58 +198,6 @@ shared_ptr<dcp::OpenJPEGImage>
 dcp::decompress_j2k (shared_ptr<const Data> data, int reduce)
 {
 	return dcp::decompress_j2k (data->data(), data->size(), reduce);
-}
-
-
-class ReadBuffer
-{
-public:
-	ReadBuffer (uint8_t const * data, int64_t size)
-		: _data (data)
-		, _size (size)
-		, _offset (0)
-	{}
-
-	OPJ_SIZE_T read (void* buffer, OPJ_SIZE_T nb_bytes)
-	{
-		int64_t N = min (nb_bytes, _size - _offset);
-		memcpy (buffer, _data + _offset, N);
-		_offset += N;
-		return N;
-	}
-
-private:
-	uint8_t const * _data;
-	OPJ_SIZE_T _size;
-	OPJ_SIZE_T _offset;
-};
-
-
-static OPJ_SIZE_T
-read_function (void* buffer, OPJ_SIZE_T nb_bytes, void* data)
-{
-	return reinterpret_cast<ReadBuffer*>(data)->read (buffer, nb_bytes);
-}
-
-
-static void
-read_free_function (void* data)
-{
-	delete reinterpret_cast<ReadBuffer*>(data);
-}
-
-
-static void
-decompress_error_callback (char const * msg, void *)
-{
-	throw J2KDecompressionError (msg);
-}
-
-
-static void
-compress_error_callback (char const * msg, void *)
-{
-	throw MiscError (msg);
 }
 
 
@@ -141,32 +222,38 @@ dcp::decompress_j2k (uint8_t const * data, int64_t size, int reduce)
 		format = OPJ_CODEC_JP2;
 	}
 
-	auto decoder = opj_create_decompress (format);
+	Codec decoder (opj_create_decompress (format));
 	if (!decoder) {
 		boost::throw_exception(ReadError("could not create JPEG2000 decompressor"));
 	}
 	opj_dparameters_t parameters;
 	opj_set_default_decoder_parameters (&parameters);
 	parameters.cp_reduce = reduce;
-	opj_setup_decoder (decoder, &parameters);
+	if (!opj_setup_decoder (decoder.get(), &parameters)) {
+		boost::throw_exception(ReadError("could not set up JPEG2000 decompressor"));
+	}
 
-	auto stream = opj_stream_default_create (OPJ_TRUE);
+	string error;
+	opj_set_error_handler (decoder.get(), decompress_error_callback, &error);
+
+	Stream stream (opj_stream_default_create (OPJ_TRUE));
 	if (!stream) {
 		throw MiscError ("could not create JPEG2000 stream");
 	}
 
-	opj_set_error_handler(decoder, decompress_error_callback, 00);
+	opj_stream_set_read_function (stream.get(), ReadBuffer::read_function);
+	opj_stream_set_user_data (stream.get(), new ReadBuffer (data, size), ReadBuffer::free_function);
+	opj_stream_set_user_data_length (stream.get(), size);
 
-	opj_stream_set_read_function (stream, read_function);
-	auto buffer = new ReadBuffer (data, size);
-	opj_stream_set_user_data (stream, buffer, read_free_function);
-	opj_stream_set_user_data_length (stream, size);
+	opj_image_t* raw_image = nullptr;
+	auto const header_ok = opj_read_header (stream.get(), decoder.get(), &raw_image);
+	OpenJPEGImage::Ptr image (raw_image, &opj_image_destroy);
 
-	opj_image_t* image = 0;
-	opj_read_header (stream, decoder, &image);
-	if (opj_decode (decoder, stream, image) == OPJ_FALSE) {
-		opj_destroy_codec (decoder);
-		opj_stream_destroy (stream);
+	auto const decoded = header_ok && opj_decode (decoder.get(), stream.get(), image.get());
+	if (!error.empty()) {
+		throw J2KDecompressionError (error);
+	}
+	if (!decoded) {
 		if (format == OPJ_CODEC_J2K) {
 			boost::throw_exception(ReadError(fmt::format("could not decode JPEG2000 codestream of {} bytes.", size)));
 		} else {
@@ -174,65 +261,51 @@ dcp::decompress_j2k (uint8_t const * data, int64_t size, int reduce)
 		}
 	}
 
-	opj_destroy_codec (decoder);
-	opj_stream_destroy (stream);
-
 	image->x1 = rint (float(image->x1) / pow (2.0f, reduce));
 	image->y1 = rint (float(image->y1) / pow (2.0f, reduce));
-	return std::make_shared<OpenJPEGImage>(image);
+	return std::make_shared<OpenJPEGImage>(std::move(image));
 }
 
 
-class WriteBuffer
+static opj_cparameters_t
+make_parameters (int bandwidth, int frames_per_second, bool threed, bool fourk, char* comment)
 {
-public:
-	OPJ_SIZE_T write (void* buffer, OPJ_SIZE_T nb_bytes)
-	{
-		auto const new_offset = _offset + nb_bytes;
-		if (new_offset > OPJ_SIZE_T(_data.size())) {
-			_data.set_size(new_offset);
-		}
-		memcpy(_data.data() + _offset, buffer, nb_bytes);
-		_offset = new_offset;
-		return nb_bytes;
+	opj_cparameters_t parameters;
+	opj_set_default_encoder_parameters (&parameters);
+	if (fourk) {
+		parameters.numresolution = 7;
 	}
+	parameters.rsiz = fourk ? OPJ_PROFILE_CINEMA_4K : OPJ_PROFILE_CINEMA_2K;
+	parameters.cp_comment = comment;
 
-	OPJ_BOOL seek (OPJ_SIZE_T nb_bytes)
-	{
-		_offset = nb_bytes;
-		return OPJ_TRUE;
+	/* set max image */
+	parameters.max_cs_size = (bandwidth / 8) / frames_per_second;
+	if (threed) {
+		/* In 3D we have only half the normal bandwidth per eye */
+		parameters.max_cs_size /= 2;
 	}
-
-	ArrayData data () const
-	{
-		return _data;
-	}
-
-private:
-	ArrayData _data;
-	OPJ_SIZE_T _offset = 0;
-};
-
-
-static OPJ_SIZE_T
-write_function (void* buffer, OPJ_SIZE_T nb_bytes, void* data)
-{
-	return reinterpret_cast<WriteBuffer*>(data)->write(buffer, nb_bytes);
+	parameters.max_comp_size = parameters.max_cs_size / 1.25;
+	parameters.tcp_numlayers = 1;
+	parameters.tcp_mct = 1;
+#ifdef LIBDCP_HAVE_NUMGBITS
+	parameters.numgbits = fourk ? 2 : 1;
+#endif
+	return parameters;
 }
 
 
-static void
-write_free_function (void* data)
+/** @return The extra options to pass to the encoder, as "NAME=VALUE" strings */
+static vector<string>
+extra_options (bool fourk, bool metal)
 {
-	delete reinterpret_cast<WriteBuffer*>(data);
-}
-
-
-static OPJ_BOOL
-seek_function (OPJ_OFF_T nb_bytes, void* data)
-{
-	return reinterpret_cast<WriteBuffer*>(data)->seek(nb_bytes);
-
+	vector<string> options;
+#ifndef LIBDCP_HAVE_NUMGBITS
+	options.push_back (fmt::format("GUARD_BITS={}", fourk ? 2 : 1));
+#endif
+	if (metal) {
+		options.push_back ("METAL_T1=YES");
+	}
+	return options;
 }
 
 
@@ -247,78 +320,62 @@ dcp::compress_j2k(
 	bool metal
 	)
 {
-	/* get a J2K compressor handle */
-	auto encoder = opj_create_compress (OPJ_CODEC_J2K);
-	if (encoder == nullptr) {
-		throw MiscError ("could not create JPEG2000 encoder");
-	}
-
 	if (comment.empty()) {
 		/* asdcplib complains with "Illegal data size" when reading frames encoded with an empty comment */
 		throw MiscError("compress_j2k comment can not be an empty string");
 	}
 
-	opj_set_error_handler (encoder, compress_error_callback, 0);
+	std::unique_ptr<char, decltype(&std::free)> cp_comment (strdup(comment.c_str()), &std::free);
+	auto parameters = make_parameters (bandwidth, frames_per_second, threed, fourk, cp_comment.get());
 
-	/* Set encoding parameters to default values */
-	opj_cparameters_t parameters;
-	opj_set_default_encoder_parameters (&parameters);
-	if (fourk) {
-		parameters.numresolution = 7;
+	Codec encoder (opj_create_compress (OPJ_CODEC_J2K));
+	if (!encoder) {
+		throw MiscError ("could not create JPEG2000 encoder");
 	}
-	parameters.rsiz = fourk ? OPJ_PROFILE_CINEMA_4K : OPJ_PROFILE_CINEMA_2K;
-	parameters.cp_comment = strdup (comment.c_str());
 
-	/* set max image */
-	parameters.max_cs_size = (bandwidth / 8) / frames_per_second;
-	if (threed) {
-		/* In 3D we have only half the normal bandwidth per eye */
-		parameters.max_cs_size /= 2;
-	}
-	parameters.max_comp_size = parameters.max_cs_size / 1.25;
-	parameters.tcp_numlayers = 1;
-	parameters.tcp_mct = 1;
-#ifdef LIBDCP_HAVE_NUMGBITS
-	parameters.numgbits = fourk ? 2 : 1;
-#endif
+	string error;
+	opj_set_error_handler (encoder.get(), compress_error_callback, &error);
+	auto const check_error = [&error] {
+		if (!error.empty()) {
+			throw MiscError (error.c_str());
+		}
+	};
 
 	/* Setup the encoder parameters using the current image and user parameters */
-	opj_setup_encoder (encoder, &parameters, xyz->opj_image());
-
-	std::vector<char const*> extra_options;
-
-#ifndef LIBDCP_HAVE_NUMGBITS
-	string numgbits = fmt::format("GUARD_BITS={}", fourk ? 2 : 1);
-	extra_options.push_back(numgbits.c_str());
-#endif
-
-	string enable_metal = "METAL_T1=YES";
-	if (metal) {
-		extra_options.push_back(enable_metal.c_str());
+	auto const setup_ok = opj_setup_encoder (encoder.get(), &parameters, xyz->opj_image());
+	check_error ();
+	if (!setup_ok) {
+		throw MiscError ("could not set up JPEG2000 encoder");
 	}
 
-	if (!extra_options.empty()) {
-		extra_options.push_back(nullptr);
-		opj_encoder_set_extra_options(encoder, extra_options.data());
+	auto const options = extra_options (fourk, metal);
+	if (!options.empty()) {
+		vector<char const*> option_pointers;
+		for (auto const& option: options) {
+			option_pointers.push_back (option.c_str());
+		}
+		option_pointers.push_back (nullptr);
+		auto const options_ok = opj_encoder_set_extra_options (encoder.get(), option_pointers.data());
+		check_error ();
+		if (!options_ok) {
+			throw MiscError ("could not set JPEG2000 encoder options");
+		}
 	}
 
-	auto stream = opj_stream_default_create (OPJ_FALSE);
+	Stream stream (opj_stream_default_create (OPJ_FALSE));
 	if (!stream) {
-		opj_destroy_codec (encoder);
-		free (parameters.cp_comment);
 		throw MiscError ("could not create JPEG2000 stream");
 	}
 
-	opj_stream_set_write_function (stream, write_function);
-	opj_stream_set_seek_function (stream, seek_function);
-	WriteBuffer* buffer = new WriteBuffer ();
-	opj_stream_set_user_data (stream, buffer, write_free_function);
+	auto buffer = new WriteBuffer ();
+	opj_stream_set_write_function (stream.get(), WriteBuffer::write_function);
+	opj_stream_set_seek_function (stream.get(), WriteBuffer::seek_function);
+	opj_stream_set_user_data (stream.get(), buffer, WriteBuffer::free_function);
 
-	if (!opj_start_compress (encoder, xyz->opj_image(), stream)) {
-		opj_stream_destroy (stream);
-		opj_destroy_codec (encoder);
-		free (parameters.cp_comment);
-		if ((errno & 0x61500) == 0x61500) {
+	auto const started = opj_start_compress (encoder.get(), xyz->opj_image(), stream.get());
+	check_error ();
+	if (!started) {
+		if ((errno & patched_openjpeg_error_bits) == patched_openjpeg_error_bits) {
 			/* We've had one of the magic error codes from our patched openjpeg */
 			boost::throw_exception (StartCompressionError (errno & 0xff));
 		} else {
@@ -326,26 +383,20 @@ dcp::compress_j2k(
 		}
 	}
 
-	if (!opj_encode (encoder, stream)) {
-		opj_stream_destroy (stream);
-		opj_destroy_codec (encoder);
-		free (parameters.cp_comment);
+	auto const encoded = opj_encode (encoder.get(), stream.get());
+	check_error ();
+	if (!encoded) {
 		throw MiscError ("JPEG2000 encoding failed");
 	}
 
-	if (!opj_end_compress (encoder, stream)) {
-		opj_stream_destroy (stream);
-		opj_destroy_codec (encoder);
-		free (parameters.cp_comment);
+	auto const ended = opj_end_compress (encoder.get(), stream.get());
+	check_error ();
+	if (!ended) {
 		throw MiscError ("could not end JPEG2000 encoding");
 	}
 
-	ArrayData enc (buffer->data ());
-
-	opj_stream_destroy (stream);
-	opj_destroy_codec (encoder);
-	free (parameters.cp_comment);
-
-	return enc;
+	/* The stream (and with it the buffer) is released when this function returns; the ArrayData returned
+	 * keeps the encoded bytes alive.
+	 */
+	return buffer->data ();
 }
-

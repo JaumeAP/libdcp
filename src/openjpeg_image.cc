@@ -40,39 +40,92 @@
 #include "openjpeg_image.h"
 #include "dcp_assert.h"
 #include <openjpeg.h>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
+#include <vector>
 
 
+using std::vector;
 using namespace dcp;
 
 
-OpenJPEGImage::OpenJPEGImage (opj_image_t* image)
-	: _opj_image (image)
+namespace {
+
+
+/** Number of components in an XYZ or RGB DCP image */
+int const components = 3;
+
+
+/** Bit depth of the components of an XYZ or RGB DCP image */
+int const bit_depth = 12;
+
+
+/** @return Component c of image, checking that c is one of the components of a DCP image */
+opj_image_comp_t const&
+component (opj_image_t const * image, int c)
 {
-	DCP_ASSERT (_opj_image->numcomps == 3);
+	DCP_ASSERT (c >= 0 && c < components);
+	return image->comps[c];
+}
+
+
+}
+
+
+OpenJPEGImage::OpenJPEGImage (Ptr image)
+	: _opj_image (image.release())
+{
+	DCP_ASSERT (_opj_image->numcomps == components);
 }
 
 
 OpenJPEGImage::OpenJPEGImage (OpenJPEGImage const & other)
 {
-	_opj_image = reinterpret_cast<opj_image_t*>(malloc(sizeof(opj_image_t)));
-	DCP_ASSERT (_opj_image);
-	memcpy (_opj_image, other._opj_image, sizeof (opj_image_t));
+	auto const& src = *other._opj_image;
 
-	int const data_size = _opj_image->x1 * _opj_image->y1 * 4;
-
-	_opj_image->comps = reinterpret_cast<opj_image_comp_t*> (malloc (_opj_image->numcomps * sizeof (opj_image_comp_t)));
-	DCP_ASSERT (_opj_image->comps);
-	memcpy (_opj_image->comps, other._opj_image->comps, _opj_image->numcomps * sizeof (opj_image_comp_t));
-	for (unsigned int i = 0; i < _opj_image->numcomps; ++i) {
-		_opj_image->comps[i].data = reinterpret_cast<OPJ_INT32*> (malloc (data_size));
-		DCP_ASSERT (_opj_image->comps[i].data);
-		memcpy (_opj_image->comps[i].data, other._opj_image->comps[i].data, data_size);
+	vector<opj_image_cmptparm_t> cmptparm (src.numcomps);
+	for (OPJ_UINT32 i = 0; i < src.numcomps; ++i) {
+		auto const& c = src.comps[i];
+		cmptparm[i].dx = c.dx;
+		cmptparm[i].dy = c.dy;
+		cmptparm[i].w = c.w;
+		cmptparm[i].h = c.h;
+		cmptparm[i].x0 = c.x0;
+		cmptparm[i].y0 = c.y0;
+		cmptparm[i].prec = c.prec;
+		cmptparm[i].sgnd = c.sgnd;
 	}
 
-	_opj_image->icc_profile_buf = reinterpret_cast<OPJ_BYTE*> (malloc (_opj_image->icc_profile_len));
-	DCP_ASSERT (_opj_image->icc_profile_buf);
-	memcpy (_opj_image->icc_profile_buf, other._opj_image->icc_profile_buf, _opj_image->icc_profile_len);
+	/* opj_image_create allocates each component's data at its own size, so copies of images with a
+	 * non-zero origin or a reduced size are sized correctly.
+	 */
+	_opj_image = opj_image_create (src.numcomps, cmptparm.data(), src.color_space);
+	if (_opj_image == nullptr) {
+		throw std::runtime_error ("could not create libopenjpeg image");
+	}
+
+	_opj_image->x0 = src.x0;
+	_opj_image->y0 = src.y0;
+	_opj_image->x1 = src.x1;
+	_opj_image->y1 = src.y1;
+
+	for (OPJ_UINT32 i = 0; i < src.numcomps; ++i) {
+		auto const& c = src.comps[i];
+		DCP_ASSERT (c.data);
+		auto& dest = _opj_image->comps[i];
+		dest.resno_decoded = c.resno_decoded;
+		dest.factor = c.factor;
+		dest.alpha = c.alpha;
+		memcpy (dest.data, c.data, size_t(c.w) * c.h * sizeof (OPJ_INT32));
+	}
+
+	if (src.icc_profile_len > 0) {
+		_opj_image->icc_profile_buf = reinterpret_cast<OPJ_BYTE*> (malloc (src.icc_profile_len));
+		DCP_ASSERT (_opj_image->icc_profile_buf);
+		memcpy (_opj_image->icc_profile_buf, src.icc_profile_buf, src.icc_profile_len);
+		_opj_image->icc_profile_len = src.icc_profile_len;
+	}
 }
 
 
@@ -103,22 +156,22 @@ OpenJPEGImage::OpenJPEGImage (uint8_t const * data_16, dcp::Size size, int strid
 void
 OpenJPEGImage::create (Size size)
 {
-	opj_image_cmptparm_t cmptparm[3];
+	opj_image_cmptparm_t cmptparm[components];
 
-	for (int i = 0; i < 3; ++i) {
+	for (int i = 0; i < components; ++i) {
 		cmptparm[i].dx = 1;
 		cmptparm[i].dy = 1;
 		cmptparm[i].w = size.width;
 		cmptparm[i].h = size.height;
 		cmptparm[i].x0 = 0;
 		cmptparm[i].y0 = 0;
-		cmptparm[i].prec = 12;
-		cmptparm[i].bpp = 12;
+		cmptparm[i].prec = bit_depth;
+		cmptparm[i].bpp = bit_depth;
 		cmptparm[i].sgnd = 0;
 	}
 
 	/* XXX: is this _SRGB right? */
-	_opj_image = opj_image_create (3, &cmptparm[0], OPJ_CLRSPC_SRGB);
+	_opj_image = opj_image_create (components, &cmptparm[0], OPJ_CLRSPC_SRGB);
 	if (_opj_image == nullptr) {
 		throw std::runtime_error ("could not create libopenjpeg image");
 	}
@@ -139,30 +192,31 @@ OpenJPEGImage::~OpenJPEGImage ()
 int *
 OpenJPEGImage::data (int c) const
 {
-	DCP_ASSERT (c >= 0 && c < 3);
-	return _opj_image->comps[c].data;
+	return component (_opj_image, c).data;
 }
 
 
 dcp::Size
 OpenJPEGImage::size () const
 {
-	/* XXX: this may not be right; x0 and y0 can presumably be non-zero */
-	return dcp::Size (_opj_image->x1, _opj_image->y1);
+	return dcp::Size (
+		static_cast<int>(_opj_image->x1 - _opj_image->x0),
+		static_cast<int>(_opj_image->y1 - _opj_image->y0)
+		);
 }
 
 
 int
-OpenJPEGImage::precision (int component) const
+OpenJPEGImage::precision (int c) const
 {
-	return _opj_image->comps[component].prec;
+	return component (_opj_image, c).prec;
 }
 
 
 int
-OpenJPEGImage::factor (int component) const
+OpenJPEGImage::factor (int c) const
 {
-	return _opj_image->comps[component].factor;
+	return component (_opj_image, c).factor;
 }
 
 

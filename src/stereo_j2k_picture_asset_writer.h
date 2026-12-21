@@ -74,6 +74,7 @@ private:
 
 	StereoJ2KPictureAssetWriter (J2KPictureAsset *, boost::filesystem::path file, bool);
 	void start (uint8_t const *, int);
+	void advance_eye ();
 
 	/* do this with an opaque pointer so we don't have to include
 	   ASDCP headers

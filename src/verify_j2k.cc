@@ -43,17 +43,21 @@
 #include "verify_j2k.h"
 #include <openjpeg.h>
 #include <fmt/format.h>
+#include <cmath>
 #include <memory>
 #include <vector>
 
 
 using std::shared_ptr;
-using std::map;
 using std::runtime_error;
 using std::string;
 using std::vector;
 using boost::optional;
 using dcp::raw_convert;
+
+
+namespace dcp {
+namespace {
 
 
 class InvalidCodestream : public runtime_error
@@ -65,305 +69,447 @@ public:
 };
 
 
-void
-dcp::verify_j2k(shared_ptr<const Data> j2k, int start_index, int frame_index, int frame_rate, vector<VerificationNote>& notes)
+enum class Marker : uint8_t {
+	SOC = 0x4f,
+	SIZ = 0x51,
+	COD = 0x52,
+	COC = 0x53,
+	TLM = 0x55,
+	QCD = 0x5c,
+	QCC = 0x5d,
+	POC = 0x5f,
+	COM = 0x64,
+	SOT = 0x90,
+	SOD = 0x93,
+	EOC = 0xd9
+};
+
+
+optional<Marker>
+marker_from_id (uint8_t id)
 {
-	/* See ITU-T T800 (visible on https://github.com/Ymagis/ClairMeta/issues/130) */
-	unsigned int const max_tile_part_size = std::floor(200e6 / (8 * frame_rate));
+	for (auto const m: { Marker::SOC, Marker::SIZ, Marker::COD, Marker::COC, Marker::TLM, Marker::QCD,
+	                     Marker::QCC, Marker::POC, Marker::COM, Marker::SOT, Marker::SOD, Marker::EOC }) {
+		if (static_cast<uint8_t>(m) == id) {
+			return m;
+		}
+	}
+	return {};
+}
 
-	try {
-		auto ptr = j2k->data();
-		auto end = ptr + j2k->size();
 
-		map<string, uint8_t> markers = {
-			{ "SOC", 0x4f },
-			{ "SIZ", 0x51 },
-			{ "COD", 0x52 },
-			{ "COC", 0x53 },
-			{ "TLM", 0x55 },
-			{ "QCD", 0x5c },
-			{ "QCC", 0x5d },
-			{ "POC", 0x5f },
-			{ "COM", 0x64 },
-			{ "SOT", 0x90 },
-			{ "SOD", 0x93 },
-			{ "EOC", 0xd9 },
-		};
+/** Bounds-checked reader over the bytes of a codestream */
+class CodestreamReader
+{
+public:
+	CodestreamReader (uint8_t const * begin, uint8_t const * end)
+		: _ptr (begin)
+		, _end (end)
+	{}
 
-		auto marker_name_from_id = [&markers](uint8_t b) -> optional<string> {
-			for (auto const& i: markers) {
-				if (i.second == b) {
-					return i.first;
-				}
-			}
-			return {};
-		};
+	bool at_end () const {
+		return _ptr >= _end;
+	}
 
-		auto require_marker = [&](string name) {
-			if (ptr == end || *ptr != 0xff) {
-				throw InvalidCodestream ("missing marker start byte");
-			}
-			++ptr;
-			if (ptr == end || *ptr != markers[name]) {
-				throw InvalidCodestream ("missing_marker " + name);
-			}
-			++ptr;
-		};
+	uint8_t peek () const {
+		return *_ptr;
+	}
 
-		auto get_8 = [&]() {
-			if (ptr >= end) {
-				throw InvalidCodestream ("unexpected end of file");
-			}
-			return *ptr++;
-		};
+	uint8_t get_8 () {
+		require_remaining (1);
+		return *_ptr++;
+	}
 
-		auto get_16 = [&]() {
-			if (ptr >= (end - 1)) {
-				throw InvalidCodestream ("unexpected end of file");
-			}
-			auto const a = *ptr++;
-			auto const b = *ptr++;
-			return b | (a << 8);
-		};
+	int get_16 () {
+		require_remaining (2);
+		auto const a = *_ptr++;
+		auto const b = *_ptr++;
+		return b | (a << 8);
+	}
 
-		auto get_32 = [&]() -> uint32_t {
-			if (ptr >= (end - 3)) {
-				throw InvalidCodestream ("unexpected end of file");
-			}
-			auto const a = *ptr++;
-			auto const b = *ptr++;
-			auto const c = *ptr++;
-			auto const d = *ptr++;
-			return d | (c << 8) | (b << 16) | (a << 24);
-		};
+	uint32_t get_32 () {
+		require_remaining (4);
+		uint32_t const a = *_ptr++;
+		uint32_t const b = *_ptr++;
+		uint32_t const c = *_ptr++;
+		uint32_t const d = *_ptr++;
+		return d | (c << 8) | (b << 16) | (a << 24);
+	}
 
-		auto require_8 = [&](uint8_t value, string note) {
-			auto v = get_8 ();
-			if (v != value) {
-				throw InvalidCodestream(fmt::format(note, v));
-			}
-		};
+	void require_8 (uint8_t value, string const& note) {
+		auto const v = get_8 ();
+		if (v != value) {
+			throw InvalidCodestream(fmt::format(note, v));
+		}
+	}
 
-		auto require_16 = [&](uint16_t value, string note) {
-			auto v = get_16 ();
-			if (v != value) {
-				throw InvalidCodestream(fmt::format(note, v));
-			}
-		};
+	void require_16 (int value, string const& note) {
+		auto const v = get_16 ();
+		if (v != value) {
+			throw InvalidCodestream(fmt::format(note, v));
+		}
+	}
 
-		auto require_32 = [&](uint32_t value, string note) {
-			auto v = get_32 ();
-			if (v != value) {
-				throw InvalidCodestream(fmt::format(note, v));
-			}
-		};
+	void require_32 (uint32_t value, string const& note) {
+		auto const v = get_32 ();
+		if (v != value) {
+			throw InvalidCodestream(fmt::format(note, v));
+		}
+	}
 
-		require_marker ("SOC");
-		require_marker ("SIZ");
-		auto L_siz = get_16();
+	/** Skip the rest of a marker segment of n bytes, refusing lengths that run past the end */
+	void skip (int n) {
+		if (n < 0 || n > _end - _ptr) {
+			throw InvalidCodestream("invalid marker segment length");
+		}
+		_ptr += n;
+	}
+
+	/** Advance to the next marker (0xff followed by a byte >= 0x90) or to the end */
+	void skip_to_next_marker () {
+		while (_ptr < (_end - 1) && (_ptr[0] != 0xff || _ptr[1] < 0x90)) {
+			++_ptr;
+		}
+	}
+
+private:
+	void require_remaining (ptrdiff_t n) const {
+		if (_end - _ptr < n) {
+			throw InvalidCodestream("unexpected end of file");
+		}
+	}
+
+	uint8_t const * _ptr;
+	uint8_t const * _end;
+};
+
+
+/** Values that a DCP codestream must have, which depend on whether it is 2K or 4K */
+struct ProfileParams {
+	int tile_parts;
+	int guard_bits;
+	int cod_transform_levels;
+	int cod_precinct_sizes;
+	int poc_markers;
+};
+
+
+constexpr ProfileParams profile_2k { 3, 1, 5, 6, 0 };
+constexpr ProfileParams profile_4k { 6, 2, 6, 7, 1 };
+
+
+/** One of the POC marker fields: its name, width in bits and the value required by the DCP profile */
+struct PocField {
+	char const * name;
+	int width;
+	int expected;
+};
+
+
+constexpr PocField poc_fields[] = {
+	{ "length", 16, 16 },
+	{ "RSpoc", 8, 0 },
+	{ "CSpoc", 8, 0 },
+	{ "LYEpoc", 16, 1 },
+	{ "REpoc", 8, 6 },
+	{ "CEpoc", 8, 3 },
+	{ "Ppoc", 8, 4 },
+	{ "second RSpoc", 8, 6 },
+	{ "second CSpoc", 8, 0 },
+	{ "second LYEpoc", 16, 1 },
+	{ "second REpoc", 8, 7 },
+	{ "second CEpoc", 8, 3 },
+	{ "second Ppoc", 8, 4 },
+};
+
+
+class CodestreamVerifier
+{
+public:
+	CodestreamVerifier (uint8_t const * begin, uint8_t const * end, int frame_index, int frame_rate, vector<VerificationNote>& notes)
+		: _reader (begin, end)
+		, _frame_index (frame_index)
+		, _frame_rate (frame_rate)
+		, _max_tile_part_size (std::floor(200e6 / (8 * frame_rate)))
+		, _notes (notes)
+	{}
+
+	void run ()
+	{
+		require_marker (Marker::SOC, "SOC");
+		require_marker (Marker::SIZ, "SIZ");
+		read_siz ();
+		read_markers ();
+		check_counts ();
+	}
+
+private:
+	/** @return The value for the 2K profile or for the 4K profile */
+	template <class T>
+	T for_profile (T two_k, T four_k) const {
+		return _fourk ? four_k : two_k;
+	}
+
+	void add (VerificationNote note) {
+		_notes.push_back (note);
+	}
+
+	void require_marker (Marker marker, char const * name) {
+		if (_reader.at_end() || _reader.peek() != 0xff) {
+			throw InvalidCodestream ("missing marker start byte");
+		}
+		_reader.get_8 ();
+		if (_reader.at_end() || _reader.peek() != static_cast<uint8_t>(marker)) {
+			throw InvalidCodestream (string("missing_marker ") + name);
+		}
+		_reader.get_8 ();
+	}
+
+	void read_siz ()
+	{
+		auto const L_siz = _reader.get_16();
 		if (L_siz != 47) {
 			throw InvalidCodestream("unexpected SIZ size " + fmt::to_string(L_siz));
 		}
 
 		// Codestream capabilities (CA, or Rsiz)
-		auto const rsiz = get_16();
-		auto const image_width = get_32();
-		auto const image_height = get_32();
-		auto const fourk = image_width > 2048;
-		if (!fourk && rsiz != OPJ_PROFILE_CINEMA_2K) {
-			notes.push_back(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_RSIZ_FOR_2K).set_capabilities(rsiz));
-		} else if (fourk && rsiz != OPJ_PROFILE_CINEMA_4K) {
-			notes.push_back(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_RSIZ_FOR_4K).set_capabilities(rsiz));
+		auto const rsiz = _reader.get_16();
+		auto const image_width = _reader.get_32();
+		auto const image_height = _reader.get_32();
+		_fourk = image_width > 2048;
+		_profile = _fourk ? profile_4k : profile_2k;
+		if (!_fourk && rsiz != OPJ_PROFILE_CINEMA_2K) {
+			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_RSIZ_FOR_2K).set_capabilities(rsiz));
+		} else if (_fourk && rsiz != OPJ_PROFILE_CINEMA_4K) {
+			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_RSIZ_FOR_4K).set_capabilities(rsiz));
 		}
-		require_32 (0, "invalid top-left image x coordinate {}");
-		require_32 (0, "invalid top-left image y coordinate {}");
-		auto const tile_width = get_32();
-		auto const tile_height = get_32();
+		_reader.require_32 (0, "invalid top-left image x coordinate {}");
+		_reader.require_32 (0, "invalid top-left image y coordinate {}");
+		auto const tile_width = _reader.get_32();
+		auto const tile_height = _reader.get_32();
 		if (tile_width != image_width || tile_height != image_height) {
-			notes.push_back ({ VerificationNote::Code::INVALID_JPEG2000_TILE_SIZE });
+			add({ VerificationNote::Code::INVALID_JPEG2000_TILE_SIZE });
 		}
-		require_32 (0, "invalid tile anchor x coordinate {}");
-		require_32 (0, "invalid tile anchor y coordinate {}");
-		require_16 (3, "invalid component count {}");
+		_reader.require_32 (0, "invalid tile anchor x coordinate {}");
+		_reader.require_32 (0, "invalid tile anchor y coordinate {}");
+		_reader.require_16 (3, "invalid component count {}");
 		for (auto i = 0; i < 3; ++i) {
-			require_8 (12 - 1, "invalid bit depth {}");
-			require_8 (1, "invalid horizontal subsampling factor {}");
-			require_8 (1, "invalid vertical subsampling factor {}");
+			_reader.require_8 (12 - 1, "invalid bit depth {}");
+			_reader.require_8 (1, "invalid horizontal subsampling factor {}");
+			_reader.require_8 (1, "invalid vertical subsampling factor {}");
 		}
+	}
 
-		auto num_COD = 0;
-		auto num_QCD = 0;
-		/** number of POC markers in the main header */
-		auto num_POC_in_main = 0;
-		/** number of POC markers after the main header */
-		auto num_POC_after_main = 0;
-		bool main_header_finished = false;
-		bool tlm = false;
+	void read_markers ()
+	{
+		while (!_reader.at_end()) {
+			_reader.require_8(0xff, "missing marker start byte");
+			auto const id = _reader.get_8();
+			auto const marker = marker_from_id (id);
+			if (!marker) {
+				throw InvalidCodestream(fmt::format("unknown marker {:02x}", id));
+			}
 
-		while (ptr < end)
-		{
-			require_8(0xff, "missing marker start byte");
-			auto marker_id = get_8();
-			auto marker_name = marker_name_from_id (marker_id);
-			if (!marker_name) {
-				throw InvalidCodestream(fmt::format("unknown marker {:02x}", marker_id));
-			} else if (*marker_name == "SOT") {
-				require_16(10, "invalid SOT size {}");
-				get_16(); // tile index
-				auto const tile_part_length = get_32();
-				auto const tile_part_index = get_8();
-				auto tile_parts = get_8();
-				if (!fourk && tile_parts != 3) {
-					notes.push_back(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_TILE_PARTS_FOR_2K).set_tile_parts(tile_parts));
-				}
-				if (fourk && tile_parts != 6) {
-					notes.push_back(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_TILE_PARTS_FOR_4K).set_tile_parts(tile_parts));
-				}
-				if (tile_part_length > max_tile_part_size) {
-					VerificationNote note{VerificationNote::Code::INVALID_JPEG2000_TILE_PART_SIZE};
-					note.set_frame(frame_index);
-					note.set_frame_rate(dcp::Fraction(frame_rate, 1));
-					note.set_component(tile_part_index);
-					note.set_size_in_bytes(tile_part_length);
-					notes.push_back(note);
-				}
-				main_header_finished = true;
-			} else if (*marker_name == "SOD") {
-				while (ptr < (end - 1) && (ptr[0] != 0xff || ptr[1] < 0x90)) {
-					++ptr;
-				}
-			} else if (*marker_name == "SIZ") {
+			switch (*marker) {
+			case Marker::SOT:
+				read_sot ();
+				break;
+			case Marker::SOD:
+				_reader.skip_to_next_marker ();
+				break;
+			case Marker::SIZ:
 				throw InvalidCodestream ("duplicate SIZ marker");
-			} else if (*marker_name == "COD") {
-				num_COD++;
-				get_16(); // length
-				require_8(1, "invalid coding style {}");
-				require_8(4, "invalid progression order {}"); // CPRL
-				require_16(1, "invalid quality layers count {}");
-				require_8(1, "invalid multi-component transform flag {}");
-				require_8(fourk ? 6 : 5, "invalid number of transform levels {}");
-				auto log_code_block_width = get_8();
-				if (log_code_block_width != 3) {
-					notes.push_back(
-						VerificationNote(VerificationNote::Code::INVALID_JPEG2000_CODE_BLOCK_WIDTH).set_code_block_width(4 * (2 << log_code_block_width))
-					);
-				}
-				auto log_code_block_height = get_8();
-				if (log_code_block_height != 3) {
-					notes.push_back(
-						VerificationNote(VerificationNote::Code::INVALID_JPEG2000_CODE_BLOCK_HEIGHT).set_code_block_height(4 * (2 << log_code_block_height))
-					);
-				}
-				require_8(0, "invalid mode variations");
-				require_8(0, "invalid wavelet transform type {}"); // 9/7 irreversible
-				require_8(0x77, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				if (fourk) {
-					require_8(0x88, "invalid precinct size {}");
-				}
-			} else if (*marker_name == "QCD") {
-				num_QCD++;
-				auto const L_qcd = get_16();
-				auto quantization_style = get_8();
-				int guard_bits = (quantization_style >> 5) & 7;
-				if (fourk && guard_bits != 2) {
-					notes.push_back(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_GUARD_BITS_FOR_4K).set_guard_bits(guard_bits));
-				}
-				if (!fourk && guard_bits != 1) {
-					notes.push_back(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_GUARD_BITS_FOR_2K).set_guard_bits(guard_bits));
-				}
-				ptr += L_qcd - 3;
-			} else if (*marker_name == "COC") {
-				get_16(); // length
-				auto const coc_component_number = get_8();
-				/* I don't know if this is really a requirement, but it seems to make sense that there should only
-				 * be components 0, 1 and 2.  DoM bug #2395 is about a DCP with COC component number 1 which seems
-				 * like it should be OK.
-				 */
-				if (coc_component_number > 2) {
-					throw InvalidCodestream(fmt::format("invalid COC component number {}", coc_component_number));
-				}
-				require_8(1, "invalid coding style {}");
-				require_8(5, "invalid number of transform levels {}");
-				require_8(3, "invalid code block width exponent {}");
-				require_8(3, "invalid code block height exponent {}");
-				require_8(0, "invalid mode variations");
-				require_8(0x77, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-				require_8(0x88, "invalid precinct size {}");
-			} else if (*marker_name == "TLM") {
-				auto const len = get_16();
-				ptr += len - 2;
-				tlm = true;
-			} else if (*marker_name == "QCC" || *marker_name == "COM") {
-				auto const len = get_16();
-				ptr += len - 2;
-			} else if (*marker_name == "POC") {
-				if (main_header_finished) {
-					num_POC_after_main++;
-				} else {
-					num_POC_in_main++;
-				}
-
-				auto require_8_poc = [&](uint16_t value, string note) {
-					if (get_8() != value) {
-						notes.push_back(VerificationNote(VerificationNote::Code::INCORRECT_JPEG2000_POC_MARKER).set_poc_marker(value).set_error(note));
-					}
-				};
-
-				auto require_16_poc = [&](uint16_t value, string note) {
-					if (get_16() != value) {
-						notes.push_back (VerificationNote(VerificationNote::Code::INCORRECT_JPEG2000_POC_MARKER).set_poc_marker(value).set_error(note));
-					}
-				};
-
-				require_16_poc(16, "invalid length {}");
-				require_8_poc(0, "invalid RSpoc {}");
-				require_8_poc(0, "invalid CSpoc {}");
-				require_16_poc(1, "invalid LYEpoc {}");
-				require_8_poc(6, "invalid REpoc {}");
-				require_8_poc(3, "invalid CEpoc {}");
-				require_8_poc(4, "invalid Ppoc {}");
-				require_8_poc(6, "invalid RSpoc {}");
-				require_8_poc(0, "invalid CSpoc {}");
-				require_16_poc(1, "invalid LYEpoc {}");
-				require_8_poc(7, "invalid REpoc {}");
-				require_8_poc(3, "invalid CEpoc {}");
-				require_8_poc(4, "invalid Ppoc {}");
+			case Marker::COD:
+				read_cod ();
+				break;
+			case Marker::COC:
+				read_coc ();
+				break;
+			case Marker::QCD:
+				read_qcd ();
+				break;
+			case Marker::TLM:
+				_reader.skip (_reader.get_16() - 2);
+				_tlm = true;
+				break;
+			case Marker::QCC:
+			case Marker::COM:
+				_reader.skip (_reader.get_16() - 2);
+				break;
+			case Marker::POC:
+				read_poc ();
+				break;
+			case Marker::SOC:
+			case Marker::EOC:
+				break;
 			}
 		}
+	}
 
-		if (num_COD == 0) {
+	void read_sot ()
+	{
+		_reader.require_16(10, "invalid SOT size {}");
+		_reader.get_16(); // tile index
+		auto const tile_part_length = _reader.get_32();
+		auto const tile_part_index = _reader.get_8();
+		auto const tile_parts = _reader.get_8();
+		if (tile_parts != _profile.tile_parts) {
+			add(VerificationNote(for_profile(
+				VerificationNote::Code::INVALID_JPEG2000_TILE_PARTS_FOR_2K,
+				VerificationNote::Code::INVALID_JPEG2000_TILE_PARTS_FOR_4K
+				)).set_tile_parts(tile_parts));
+		}
+		if (tile_part_length > _max_tile_part_size) {
+			VerificationNote note{VerificationNote::Code::INVALID_JPEG2000_TILE_PART_SIZE};
+			note.set_frame(_frame_index);
+			note.set_frame_rate(dcp::Fraction(_frame_rate, 1));
+			note.set_component(tile_part_index);
+			note.set_size_in_bytes(tile_part_length);
+			add(note);
+		}
+		_main_header_finished = true;
+	}
+
+	void read_cod ()
+	{
+		++_num_COD;
+		_reader.get_16(); // length
+		_reader.require_8(1, "invalid coding style {}");
+		_reader.require_8(4, "invalid progression order {}"); // CPRL
+		_reader.require_16(1, "invalid quality layers count {}");
+		_reader.require_8(1, "invalid multi-component transform flag {}");
+		_reader.require_8(_profile.cod_transform_levels, "invalid number of transform levels {}");
+		auto const log_code_block_width = _reader.get_8();
+		if (log_code_block_width != 3) {
+			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_CODE_BLOCK_WIDTH).set_code_block_width(4 * (2 << log_code_block_width)));
+		}
+		auto const log_code_block_height = _reader.get_8();
+		if (log_code_block_height != 3) {
+			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_CODE_BLOCK_HEIGHT).set_code_block_height(4 * (2 << log_code_block_height)));
+		}
+		_reader.require_8(0, "invalid mode variations");
+		_reader.require_8(0, "invalid wavelet transform type {}"); // 9/7 irreversible
+		require_precinct_sizes(_profile.cod_precinct_sizes);
+	}
+
+	void read_coc ()
+	{
+		_reader.get_16(); // length
+		auto const coc_component_number = _reader.get_8();
+		/* I don't know if this is really a requirement, but it seems to make sense that there should only
+		 * be components 0, 1 and 2.  DoM bug #2395 is about a DCP with COC component number 1 which seems
+		 * like it should be OK.
+		 */
+		if (coc_component_number > 2) {
+			throw InvalidCodestream(fmt::format("invalid COC component number {}", coc_component_number));
+		}
+		_reader.require_8(1, "invalid coding style {}");
+		_reader.require_8(5, "invalid number of transform levels {}");
+		_reader.require_8(3, "invalid code block width exponent {}");
+		_reader.require_8(3, "invalid code block height exponent {}");
+		_reader.require_8(0, "invalid mode variations");
+		require_precinct_sizes(6);
+	}
+
+	void read_qcd ()
+	{
+		++_num_QCD;
+		auto const L_qcd = _reader.get_16();
+		auto const quantization_style = _reader.get_8();
+		int const guard_bits = (quantization_style >> 5) & 7;
+		if (guard_bits != _profile.guard_bits) {
+			add(VerificationNote(for_profile(
+				VerificationNote::Code::INVALID_JPEG2000_GUARD_BITS_FOR_2K,
+				VerificationNote::Code::INVALID_JPEG2000_GUARD_BITS_FOR_4K
+				)).set_guard_bits(guard_bits));
+		}
+		_reader.skip (L_qcd - 3);
+	}
+
+	void read_poc ()
+	{
+		if (_main_header_finished) {
+			++_num_POC_after_main;
+		} else {
+			++_num_POC_in_main;
+		}
+
+		for (auto const& field: poc_fields) {
+			auto const found = field.width == 16 ? _reader.get_16() : _reader.get_8();
+			if (found != field.expected) {
+				add(VerificationNote(VerificationNote::Code::INCORRECT_JPEG2000_POC_MARKER)
+					.set_poc_marker(found)
+					.set_error(fmt::format("invalid {} {}", field.name, found)));
+			}
+		}
+	}
+
+	/** Precinct sizes are 0x77 for the first resolution and 0x88 for the others */
+	void require_precinct_sizes (int count)
+	{
+		_reader.require_8(0x77, "invalid precinct size {}");
+		for (auto i = 1; i < count; ++i) {
+			_reader.require_8(0x88, "invalid precinct size {}");
+		}
+	}
+
+	void check_counts ()
+	{
+		if (_num_COD == 0) {
 			throw InvalidCodestream("no COD marker found");
 		}
-		if (num_COD > 1) {
+		if (_num_COD > 1) {
 			throw InvalidCodestream("more than one COD marker found");
 		}
-		if (num_QCD == 0) {
+		if (_num_QCD == 0) {
 			throw InvalidCodestream("no QCD marker found");
 		}
-		if (num_QCD > 1) {
+		if (_num_QCD > 1) {
 			throw InvalidCodestream("more than one QCD marker found");
 		}
-		if (num_POC_in_main != 0 && !fourk) {
-			notes.push_back(VerificationNote(VerificationNote::Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_2K).set_poc_markers(num_POC_in_main));
+		if (_num_POC_in_main != _profile.poc_markers) {
+			add(VerificationNote(for_profile(
+				VerificationNote::Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_2K,
+				VerificationNote::Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_4K
+				)).set_poc_markers(_num_POC_in_main));
 		}
-		if (num_POC_in_main != 1 && fourk) {
-			notes.push_back(VerificationNote(VerificationNote::Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_4K).set_poc_markers(num_POC_in_main));
+		if (_num_POC_after_main != 0) {
+			add({ VerificationNote::Code::INVALID_JPEG2000_POC_MARKER_LOCATION });
 		}
-		if (num_POC_after_main != 0) {
-			notes.push_back ({ VerificationNote::Code::INVALID_JPEG2000_POC_MARKER_LOCATION });
+		if (!_tlm) {
+			add({ VerificationNote::Code::MISSING_JPEG2000_TLM_MARKER });
 		}
-		if (!tlm) {
-			notes.push_back ({ VerificationNote::Code::MISSING_JPEG2000_TLM_MARKER });
-		}
+	}
+
+	CodestreamReader _reader;
+	int _frame_index;
+	int _frame_rate;
+	unsigned int _max_tile_part_size;
+	vector<VerificationNote>& _notes;
+
+	bool _fourk = false;
+	ProfileParams _profile = profile_2k;
+	bool _main_header_finished = false;
+	bool _tlm = false;
+	int _num_COD = 0;
+	int _num_QCD = 0;
+	/** number of POC markers in the main header */
+	int _num_POC_in_main = 0;
+	/** number of POC markers after the main header */
+	int _num_POC_after_main = 0;
+};
+
+
+}
+}
+
+
+void
+dcp::verify_j2k(shared_ptr<const Data> j2k, int start_index, int frame_index, int frame_rate, vector<VerificationNote>& notes)
+{
+	/* See ITU-T T800 (visible on https://github.com/Ymagis/ClairMeta/issues/130) */
+	try {
+		CodestreamVerifier(j2k->data(), j2k->data() + j2k->size(), frame_index, frame_rate, notes).run();
 	}
 	catch (InvalidCodestream const& e)
 	{
@@ -373,4 +519,3 @@ dcp::verify_j2k(shared_ptr<const Data> j2k, int start_index, int frame_index, in
 		notes.push_back(note);
 	}
 }
-

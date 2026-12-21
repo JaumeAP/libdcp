@@ -32,15 +32,28 @@
 */
 
 
-/** @file  src/j2k_picture_asset_writer_common.cc
- *  @brief Common parts of J2KPictureAssetWriter
+/** @file  src/j2k_picture_asset_writer_common.h
+ *  @brief Parts shared by the mono and stereo J2KPictureAssetWriter classes.
+ *  Internal header: not installed.
  */
 
 
+#ifndef LIBDCP_J2K_PICTURE_ASSET_WRITER_COMMON_H
+#define LIBDCP_J2K_PICTURE_ASSET_WRITER_COMMON_H
+
+
+#include "exceptions.h"
 #include "filesystem.h"
-
-
-using std::shared_ptr;
+#include "j2k_picture_asset.h"
+#include "j2k_picture_asset_writer.h"
+#include "util.h"
+#include "warnings.h"
+LIBDCP_DISABLE_WARNINGS
+#include <asdcp/AS_DCP.h>
+#include <asdcp/KM_fileio.h>
+LIBDCP_ENABLE_WARNINGS
+#include <fmt/format.h>
+#include <memory>
 
 
 namespace dcp {
@@ -59,17 +72,68 @@ struct ASDCPJ2KStateBase
 };
 
 
+/** Parse a J2K frame into the frame buffer of state, ready to be written to the MXF */
+template <class State>
+void
+parse_frame (State& state, uint8_t const * data, int size)
+{
+	if (ASDCP_FAILURE (state.j2k_parser.OpenReadFrame(data, size, state.frame_buffer))) {
+		boost::throw_exception (MiscError ("could not parse J2K frame"));
+	}
+	state.frame_buffer.PlaintextOffset(0);
+}
+
+
+/** Throw if an asdcplib call made while writing or finalizing the MXF file of `file' failed
+ *  @param what "writing" or "finalizing"
+ */
+template <class R>
+void
+check_mxf (R r, boost::filesystem::path const& file, char const * what)
+{
+	if (ASDCP_FAILURE(r)) {
+		throw_from_asdcplib(r, file, MXFFileError(fmt::format("error in {} video MXF", what), file.string(), r));
+	}
+}
+
+
+/** Write one frame with write_frame(&hash), which must return the asdcplib result, and describe it in the MXF
+ *  @return The position, size and hash of the frame in the MXF file
+ */
+template <class MXFWriter, class WriteFrame>
+J2KFrameInfo
+write_frame_info (MXFWriter& mxf_writer, boost::filesystem::path const& file, WriteFrame write_frame)
+{
+	uint64_t const before_offset = mxf_writer.Tell ();
+
+	std::string hash;
+	check_mxf (write_frame(&hash), file, "writing");
+
+	return J2KFrameInfo(before_offset, mxf_writer.Tell() - before_offset, hash);
+}
+
+
+/** Finalize an MXF writer that the caller did not finalize, ignoring any error: this runs in a destructor */
+template <class MXFWriter>
+void
+finalize_on_destruction (MXFWriter& mxf_writer, bool finalized)
+{
+	try {
+		/* Last-resort finalization to close the file, at least */
+		if (!finalized) {
+			mxf_writer.Finalize();
+		}
+	} catch (...) {}
 }
 
 
 template <class P, class Q>
-void dcp::start (J2KPictureAssetWriter* writer, shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
+void
+start (J2KPictureAssetWriter* writer, std::shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
 {
 	asset->set_file (writer->_file);
 
-	if (ASDCP_FAILURE (state->j2k_parser.OpenReadFrame(data, size, state->frame_buffer))) {
-		boost::throw_exception (MiscError ("could not parse J2K frame"));
-	}
+	parse_frame (*state, data, size);
 
 	state->j2k_parser.FillPictureDescriptor (state->picture_descriptor);
 	state->picture_descriptor.EditRate = ASDCP::Rational (asset->edit_rate().numerator, asset->edit_rate().denominator);
@@ -93,3 +157,9 @@ void dcp::start (J2KPictureAssetWriter* writer, shared_ptr<P> state, Q* asset, u
 
 	writer->_started = true;
 }
+
+
+}
+
+
+#endif
