@@ -45,6 +45,7 @@
 #include "exceptions.h"
 #include "filesystem.h"
 #include <asdcp/AS_DCP.h>
+#include <asdcp/KM_fileio.h>
 #include <boost/filesystem.hpp>
 #include <boost/throw_exception.hpp>
 
@@ -78,6 +79,23 @@ j2k_picture_descriptor (Reader& reader)
 		boost::throw_exception (ReadError("could not read video MXF information"));
 	}
 	return desc;
+}
+
+
+/** Open the MXF files a and b with readers of type Reader and compare their picture descriptors with equal
+ *  @param equal Called with the two descriptors; returns true if they match
+ *  @return true if the descriptors match
+ */
+template <class Reader, class Equal>
+bool
+j2k_files_descriptors_equal (boost::filesystem::path const& a, boost::filesystem::path const& b, Equal equal)
+{
+	Kumu::FileReaderFactory factory;
+	Reader reader_A(factory);
+	open_j2k_mxf (reader_A, a);
+	Reader reader_B(factory);
+	open_j2k_mxf (reader_B, b);
+	return equal (j2k_picture_descriptor (reader_A), j2k_picture_descriptor (reader_B));
 }
 
 

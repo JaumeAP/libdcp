@@ -95,18 +95,11 @@ StereoJ2KPictureAsset::equals(shared_ptr<const Asset> other, EqualityOptions con
 		return false;
 	}
 
-	Kumu::FileReaderFactory factory;
-	ASDCP::JP2K::MXFSReader reader_A(factory);
 	DCP_ASSERT (file());
-	open_j2k_mxf (reader_A, *file());
-
-	ASDCP::JP2K::MXFSReader reader_B(factory);
 	DCP_ASSERT (other->file());
-	open_j2k_mxf (reader_B, *other->file());
-
-	auto const desc_A = j2k_picture_descriptor (reader_A);
-	auto const desc_B = j2k_picture_descriptor (reader_B);
-	if (!descriptor_equals (desc_A, desc_B, note)) {
+	if (!j2k_files_descriptors_equal<ASDCP::JP2K::MXFSReader> (*file(), *other->file(), [&](auto const& a, auto const& b) {
+		    return descriptor_equals (a, b, note);
+	    })) {
 		return false;
 	}
 
