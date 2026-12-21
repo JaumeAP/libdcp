@@ -139,21 +139,21 @@ public:
 	void require_8 (uint8_t value, string const& note) {
 		auto const v = get_8 ();
 		if (v != value) {
-			throw InvalidCodestream(fmt::format(note, v));
+			throw InvalidCodestream(fmt::format(fmt::runtime(note), v));
 		}
 	}
 
 	void require_16 (int value, string const& note) {
 		auto const v = get_16 ();
 		if (v != value) {
-			throw InvalidCodestream(fmt::format(note, v));
+			throw InvalidCodestream(fmt::format(fmt::runtime(note), v));
 		}
 	}
 
 	void require_32 (uint32_t value, string const& note) {
 		auto const v = get_32 ();
 		if (v != value) {
-			throw InvalidCodestream(fmt::format(note, v));
+			throw InvalidCodestream(fmt::format(fmt::runtime(note), v));
 		}
 	}
 

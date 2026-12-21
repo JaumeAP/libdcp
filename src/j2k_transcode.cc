@@ -296,15 +296,12 @@ make_parameters (int bandwidth, int frames_per_second, bool threed, bool fourk, 
 
 /** @return The extra options to pass to the encoder, as "NAME=VALUE" strings */
 static vector<string>
-extra_options (bool fourk, bool metal)
+extra_options (bool fourk)
 {
 	vector<string> options;
 #ifndef LIBDCP_HAVE_NUMGBITS
 	options.push_back (fmt::format("GUARD_BITS={}", fourk ? 2 : 1));
 #endif
-	if (metal) {
-		options.push_back ("METAL_T1=YES");
-	}
 	return options;
 }
 
@@ -316,8 +313,7 @@ dcp::compress_j2k(
 	int frames_per_second,
 	bool threed,
 	bool fourk,
-	string comment,
-	bool metal
+	string comment
 	)
 {
 	if (comment.empty()) {
@@ -348,7 +344,7 @@ dcp::compress_j2k(
 		throw MiscError ("could not set up JPEG2000 encoder");
 	}
 
-	auto const options = extra_options (fourk, metal);
+	auto const options = extra_options (fourk);
 	if (!options.empty()) {
 		vector<char const*> option_pointers;
 		for (auto const& option: options) {

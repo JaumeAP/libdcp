@@ -225,8 +225,7 @@ LIBDCP_ENABLE_WARNINGS
 			GenRandomValue (channel->MCALinkID);
 			channel->SoundfieldGroupLinkID = soundfield->MCALinkID;
 			channel->MCAChannelID = static_cast<int>(dcp_channel) + 1;
-			/* The ST 428-12 channel symbols start with "ch"; the sign language video one (RDD 52 table 4) does not */
-			channel->MCATagSymbol = dcp_channel == Channel::SIGN_LANGUAGE ? channel_to_mca_id(dcp_channel, field) : "ch" + channel_to_mca_id(dcp_channel, field);
+			channel->MCATagSymbol = mca_tag_symbol(dcp_channel, field);
 			channel->MCATagName = channel_to_mca_name(dcp_channel, field);
 			if (auto lang = _asset->language()) {
 				channel->RFC5646SpokenLanguage = *lang;

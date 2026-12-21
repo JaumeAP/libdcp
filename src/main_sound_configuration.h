@@ -53,6 +53,7 @@ enum class MCASoundField
 
 
 extern std::string channel_to_mca_id(Channel c, MCASoundField field);
+extern std::string mca_tag_symbol(Channel c, MCASoundField field);
 
 /** @param id MCA channel ID
  *  @return Corresponding dcp::Channel, or empty if the id is not recognised.

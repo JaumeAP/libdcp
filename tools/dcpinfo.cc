@@ -103,13 +103,7 @@ mbits_per_second (int size, Fraction frame_rate)
 	return size * 8 * frame_rate.as_float() / 1e6;
 }
 
-#define OUTPUT_DCP_PATH(...)    maybe_output(only, "dcp-path", fmt::format(__VA_ARGS__));
-#define OUTPUT_CPL_NAME_ID(...) maybe_output(only, "cpl-name-id", fmt::format(__VA_ARGS__));
-#define OUTPUT_PICTURE(...)     maybe_output(only, "picture", fmt::format(__VA_ARGS__));
 #define SHOULD_PICTURE          should_output(only, "picture")
-#define OUTPUT_SOUND(...)       maybe_output(only, "sound", fmt::format(__VA_ARGS__));
-#define OUTPUT_SUBTITLE(...)    maybe_output(only, "subtitle", fmt::format(__VA_ARGS__));
-#define OUTPUT_TOTAL_TIME(...)  maybe_output(only, "total-time", fmt::format(__VA_ARGS__));
 
 static bool
 should_output(vector<string> const& only, string t)
@@ -125,6 +119,15 @@ maybe_output(vector<string> const& only, string t, string s)
 	}
 }
 
+
+/** Format and write a line of output in the category `category', if it is selected by --only */
+template <typename... Args>
+static void
+output(vector<string> const& only, string category, fmt::format_string<Args...> format, Args&&... args)
+{
+	maybe_output(only, category, fmt::format(format, std::forward<Args>(args)...));
+}
+
 static
 dcp::Time
 main_picture (vector<string> const& only, shared_ptr<Reel> reel, bool analyse, bool decompress)
@@ -134,24 +137,25 @@ main_picture (vector<string> const& only, shared_ptr<Reel> reel, bool analyse, b
 		return dcp::Time();
 	}
 
-	OUTPUT_PICTURE("      Picture ID:  {}", mp->id());
+	output(only, "picture", "      Picture ID:  {}", mp->id());
 	if (mp->entry_point()) {
-		OUTPUT_PICTURE(" entry {}", *mp->entry_point());
+		output(only, "picture", " entry {}", *mp->entry_point());
 	}
 	if (mp->duration()) {
-		OUTPUT_PICTURE(
+		output(
+			only, "picture",
 			" duration {} ({}) intrinsic {}",
 			*mp->duration(),
 			dcp::Time(*mp->duration(), mp->frame_rate().as_float(), mp->frame_rate().as_float()).as_string(dcp::Standard::SMPTE),
 		     	mp->intrinsic_duration()
 			);
 	} else {
-		OUTPUT_PICTURE(" intrinsic duration {}", mp->intrinsic_duration());
+		output(only, "picture", " intrinsic duration {}", mp->intrinsic_duration());
 	}
 
 	if (mp->asset_ref().resolved()) {
 		if (mp->asset()) {
-			OUTPUT_PICTURE("\n      Picture:     {}x{}\n", mp->asset()->size().width, mp->asset()->size().height);
+			output(only, "picture", "\n      Picture:     {}x{}\n", mp->asset()->size().width, mp->asset()->size().height);
 		}
 
 		shared_ptr<MonoJ2KPictureAsset> ma = dynamic_pointer_cast<MonoJ2KPictureAsset>(mp->asset());
@@ -193,7 +197,7 @@ main_picture (vector<string> const& only, shared_ptr<Reel> reel, bool analyse, b
 			}
 		}
 	} else {
-		OUTPUT_PICTURE(" - not present in this DCP.\n");
+		output(only, "picture", " - not present in this DCP.\n");
 	}
 
 	return dcp::Time (
@@ -212,26 +216,27 @@ main_sound (vector<string> const& only, shared_ptr<Reel> reel)
 		return;
 	}
 
-	OUTPUT_SOUND("      Sound ID:    {}", ms->id());
+	output(only, "sound", "      Sound ID:    {}", ms->id());
 	if (ms->entry_point()) {
-		OUTPUT_SOUND(" entry {}", *ms->entry_point());
+		output(only, "sound", " entry {}", *ms->entry_point());
 	}
 	if (ms->duration()) {
-		OUTPUT_SOUND(" duration {} intrinsic {}", *ms->duration(), ms->intrinsic_duration());
+		output(only, "sound", " duration {} intrinsic {}", *ms->duration(), ms->intrinsic_duration());
 	} else {
-		OUTPUT_SOUND(" intrinsic duration {}", ms->intrinsic_duration());
+		output(only, "sound", " intrinsic duration {}", ms->intrinsic_duration());
 	}
 
 	if (ms->asset_ref().resolved()) {
 		if (ms->asset()) {
-			OUTPUT_SOUND(
+			output(
+				only, "sound",
 				"\n      Sound:       {} channels at {}Hz\n",
 				ms->asset()->channels(),
 				ms->asset()->sampling_rate()
 				);
 		}
 	} else {
-		OUTPUT_SOUND(" - not present in this DCP.\n");
+		output(only, "sound", " - not present in this DCP.\n");
 	}
 }
 
@@ -244,18 +249,18 @@ main_subtitle (vector<string> const& only, shared_ptr<Reel> reel, bool list_subt
 		return;
 	}
 
-	OUTPUT_SUBTITLE("      Subtitle ID: {}", ms->id());
+	output(only, "subtitle", "      Subtitle ID: {}", ms->id());
 
 	if (ms->asset_ref().resolved()) {
 		auto subs = ms->asset()->texts();
-		OUTPUT_SUBTITLE("\n      Subtitle:    {} subtitles", subs.size());
+		output(only, "subtitle", "\n      Subtitle:    {} subtitles", subs.size());
 		auto iop = dynamic_pointer_cast<InteropTextAsset>(ms->asset());
 		if (iop) {
-			OUTPUT_SUBTITLE(" in {}\n", iop->language());
+			output(only, "subtitle", " in {}\n", iop->language());
 		}
 		auto smpte = dynamic_pointer_cast<SMPTETextAsset>(ms->asset());
 		if (smpte && smpte->language ()) {
-			OUTPUT_SUBTITLE(" in {}\n", smpte->language().get());
+			output(only, "subtitle", " in {}\n", smpte->language().get());
 		}
 		if (list_subtitles) {
 			for (auto k: subs) {
@@ -263,18 +268,18 @@ main_subtitle (vector<string> const& only, shared_ptr<Reel> reel, bool list_subt
 				if (ks) {
 					stringstream s;
 					s << *ks;
-					OUTPUT_SUBTITLE("{}\n", s.str());
+					output(only, "subtitle", "{}\n", s.str());
 				}
 				auto is = dynamic_pointer_cast<const TextImage>(k);
 				if (is) {
 					stringstream s;
 					s << *is;
-					OUTPUT_SUBTITLE("{}\n", s.str());
+					output(only, "subtitle", "{}\n", s.str());
 				}
 			}
 		}
 	} else {
-		OUTPUT_SUBTITLE(" - not present in this DCP.\n");
+		output(only, "subtitle", " - not present in this DCP.\n");
 	}
 }
 
@@ -380,7 +385,7 @@ main (int argc, char* argv[])
 			exit (EXIT_FAILURE);
 		}
 
-		OUTPUT_DCP_PATH("DCP: {}\n", boost::filesystem::path(argv[optind]).string());
+		output(only, "dcp-path", "DCP: {}\n", boost::filesystem::path(argv[optind]).string());
 
 		for (auto i: dcp::filter_notes(notes, ignore_missing_assets, false)) {
 			cerr << "Error: " << note_to_string(i) << "\n";
@@ -395,11 +400,7 @@ main (int argc, char* argv[])
 	dcp::Time total_time;
 
 	for (auto i: cpls) {
-		if (i->annotation_text()) {
-			OUTPUT_CPL_NAME_ID("  CPL: {} {}\n", *i->annotation_text(), i->id());
-		} else {
-			OUTPUT_CPL_NAME_ID("  CPL: {}\n", i->id());
-		}
+		output(only, "cpl-name-id", "  CPL: {} {}\n", i->annotation_text().get_value_or(""), i->id());
 
 		int R = 1;
 		for (auto j: i->reels()) {
@@ -435,7 +436,7 @@ main (int argc, char* argv[])
 		}
 	}
 
-	OUTPUT_TOTAL_TIME("Total: {}\n", total_time.as_string(dcp::Standard::SMPTE));
+	output(only, "total-time", "Total: {}\n", total_time.as_string(dcp::Standard::SMPTE));
 
 	return 0;
 }

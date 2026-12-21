@@ -281,6 +281,14 @@ private:
 };
 
 
+/** @return true if the asset of this reel entry is in the DCP, false if it is not (so it is a VF) */
+static bool
+in_this_dcp(ReelFileAsset const& reel_asset)
+{
+	return reel_asset.asset_ref().resolved();
+}
+
+
 static void
 parse (XercesDOMParser& parser, boost::filesystem::path xml)
 {
@@ -1129,7 +1137,7 @@ verify_closed_caption_details(Context& context, vector<shared_ptr<Reel>> reels)
 		context.reel_index = reel_index;
 		dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
 		for (auto ccap: reel->closed_captions()) {
-			if (!ccap->asset_ref().resolved()) {
+			if (!in_this_dcp(*ccap)) {
 				/* The asset is not in this DCP (so this is a VF) */
 				continue;
 			}
@@ -1281,7 +1289,7 @@ verify_text_details(Context& context, vector<shared_ptr<Reel>> reels)
 		return;
 	}
 
-	if (reels[0]->main_subtitle() && reels[0]->main_subtitle()->asset_ref().resolved()) {
+	if (reels[0]->main_subtitle() && in_this_dcp(*reels[0]->main_subtitle())) {
 		verify_text_details(context, reels, reels[0]->main_subtitle()->edit_rate().numerator,
 			[](shared_ptr<Reel> reel) {
 				return reel->main_subtitle() ? reel->main_subtitle()->id() : string{};
@@ -1303,7 +1311,7 @@ verify_text_details(Context& context, vector<shared_ptr<Reel>> reels)
 
 	for (auto i = 0U; i < reels[0]->closed_captions().size(); ++i) {
 		auto const all_resolved = std::all_of(reels.begin(), reels.end(), [i](shared_ptr<Reel> reel) {
-			return i >= reel->closed_captions().size() || reel->closed_captions()[i]->asset_ref().resolved();
+			return i >= reel->closed_captions().size() || in_this_dcp(*reel->closed_captions()[i]);
 		});
 		if (!all_resolved) {
 			/* At least one of the assets is not in this DCP (so this is a VF) */
@@ -1396,7 +1404,7 @@ pkl_has_encrypted_assets(shared_ptr<const DCP> dcp, shared_ptr<const PKL> pkl)
 	vector<string> encrypted;
 	for (auto i: dcp->cpls()) {
 		for (auto j: i->reel_file_assets()) {
-			if (j->asset_ref().resolved()) {
+			if (in_this_dcp(*j)) {
 				auto mxf = dynamic_pointer_cast<MXF>(j->asset_ref().asset());
 				if (mxf && mxf->encrypted()) {
 					encrypted.push_back(j->asset_ref().id());
@@ -1467,7 +1475,7 @@ verify_reel(
 			context.add_note(dcp::VerificationNote(dcp::VerificationNote::Code::INVALID_PICTURE_FRAME_RATE).set_frame_rate(frame_rate));
 		}
 		/* Check asset */
-		if (reel->main_picture()->asset_ref().resolved()) {
+		if (in_this_dcp(*reel->main_picture())) {
 			context.asset_id = reel->main_picture()->asset()->id();
 			dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 			verify_main_picture_asset(context, reel->main_picture(), start_frame);
@@ -1494,7 +1502,7 @@ verify_reel(
 
 	}
 
-	if (reel->main_sound() && reel->main_sound()->asset_ref().resolved()) {
+	if (reel->main_sound() && in_this_dcp(*reel->main_sound())) {
 		context.asset_id = reel->main_sound()->asset()->id();
 		dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 		verify_main_sound_asset(context, reel->main_sound());
@@ -1502,7 +1510,7 @@ verify_reel(
 
 	if (reel->main_subtitle()) {
 		verify_main_subtitle_reel(context, reel->main_subtitle());
-		if (reel->main_subtitle()->asset_ref().resolved()) {
+		if (in_this_dcp(*reel->main_subtitle())) {
 			context.asset_id = reel->main_subtitle()->asset()->id();
 			dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 			verify_subtitle_asset(context, reel->main_subtitle()->asset(), reel->main_subtitle()->duration());
@@ -1514,7 +1522,7 @@ verify_reel(
 
 	for (auto i: reel->closed_captions()) {
 		verify_closed_caption_reel(context, i);
-		if (i->asset_ref().resolved()) {
+		if (in_this_dcp(*i)) {
 			context.asset_id = i->asset()->id();
 			dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 			verify_closed_caption_asset(context, i->asset(), i->duration());
@@ -1706,7 +1714,8 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 		++reel_index;
 	}
 
-	verify_text_details(context, cpl->reels());
+	auto const reels = cpl->reels();
+	verify_text_details(context, reels);
 
 	if (context.dcp->standard() == Standard::SMPTE) {
 		if (auto msc = cpl->main_sound_configuration()) {
@@ -1718,7 +1727,6 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 					).set_error(fmt::format("MainSoundConfiguration has {} channels but sound assets have {}", msc->channels(), *context.audio_channels))
 				);
 			}
-			auto const reels = cpl->reels();
 			auto const has_atmos = std::any_of(reels.begin(), reels.end(), [](shared_ptr<const Reel> reel) { return static_cast<bool>(reel->atmos()); });
 			auto const sync = static_cast<int>(Channel::SYNC_SIGNAL);
 			if (msc->valid() && has_atmos && sync < msc->channels() && msc->mapping(sync) != Channel::SYNC_SIGNAL) {
@@ -1765,7 +1773,7 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 		for (auto reel: cpl->reels()) {
 			context.reel_index = reel_index;
 			dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
-			if (reel->main_subtitle() && reel->main_subtitle()->asset_ref().resolved()) {
+			if (reel->main_subtitle() && in_this_dcp(*reel->main_subtitle())) {
 				context.asset_id = reel->main_subtitle()->asset()->id();
 				dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 				verify_text_lines_and_characters(reel->main_subtitle()->asset(), 52, 79, &result);
@@ -1788,7 +1796,7 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 			context.reel_index = reel_index;
 			dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
 			for (auto i: reel->closed_captions()) {
-				if (i->asset_ref().resolved()) {
+				if (in_this_dcp(*i)) {
 					verify_text_lines_and_characters(i->asset(), 32, 32, &result);
 				}
 			}
@@ -1974,7 +1982,9 @@ dcp::note_to_string(VerificationNote note, function<string (string)> process_str
 		return process_filename(note.file()->filename().string());
 	};
 
-#define compose(f, ...) fmt::format(process_string(f), __VA_ARGS__)
+	auto compose = [&process_string](string const& f, auto&&... args) {
+		return fmt::format(fmt::runtime(process_string(f)), std::forward<decltype(args)>(args)...);
+	};
 
 	switch (note.code()) {
 	case VerificationNote::Code::FAILED_READ:

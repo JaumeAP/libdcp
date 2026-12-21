@@ -183,7 +183,7 @@ SoundAsset::equals(shared_ptr<const Asset> other, EqualityOptions const& opt, No
 			fmt::format(
 				"audio sampling rates differ: {} cf {}",
 				desc_A.AudioSamplingRate.Numerator, desc_A.AudioSamplingRate.Denominator,
-				desc_B.AudioSamplingRate.Numerator, desc_B.AudioSamplingRate.Numerator
+				desc_B.AudioSamplingRate.Numerator, desc_B.AudioSamplingRate.Denominator
 				)
 			);
 		return false;

@@ -71,7 +71,7 @@ MonoMPEG2PictureAssetWriter::~MonoMPEG2PictureAssetWriter()
 void
 MonoMPEG2PictureAssetWriter::start(uint8_t const * data, int size)
 {
-	dcp::start(this, _state, _picture_asset, data, size);
+	open_mxf(_state, _picture_asset, data, size);
 	_picture_asset->set_frame_rate (_picture_asset->edit_rate());
 }
 

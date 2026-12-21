@@ -32,7 +32,7 @@
 */
 
 
-/** @file  src/mpeg2_picture_asset_writer_common.cc
+/** @file  src/mpeg2_picture_asset_writer_common.h
  *  @brief Common parts of MPEG2PictureAssetWriter
  */
 
@@ -61,9 +61,9 @@ struct ASDCPMPEG2StateBase
 
 
 template <class P, class Q>
-void dcp::start(MPEG2PictureAssetWriter* writer, shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
+void dcp::MPEG2PictureAssetWriter::open_mxf(shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
 {
-	asset->set_file (writer->_file);
+	asset->set_file (_file);
 
 	if (ASDCP_FAILURE(state->mpeg2_parser.OpenRead(data, size))) {
 		boost::throw_exception(MiscError("could not parse MPEG2 frame"));
@@ -82,12 +82,12 @@ void dcp::start(MPEG2PictureAssetWriter* writer, shared_ptr<P> state, Q* asset, 
 		state->writer_info,
 		state->video_descriptor,
 		16384,
-		writer->_overwrite
+		_overwrite
 		);
 
 	if (ASDCP_FAILURE(r)) {
 		boost::throw_exception(MXFFileError("could not open MXF file for writing", asset->file()->string(), r));
 	}
 
-	writer->_started = true;
+	_started = true;
 }

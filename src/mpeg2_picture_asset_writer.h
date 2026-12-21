@@ -56,8 +56,9 @@ public:
 	MPEG2FrameInfo write(Data const& data);
 
 protected:
+	/** Open the MXF file for writing, setting up the asset and the video descriptor from the first frame */
 	template <class P, class Q>
-	friend void start(MPEG2PictureAssetWriter *, std::shared_ptr<P>, Q *, uint8_t const *, int);
+	void open_mxf (std::shared_ptr<P> state, Q* asset, uint8_t const * data, int size);
 
 	MPEG2PictureAssetWriter(MPEG2PictureAsset* asset, boost::filesystem::path file, bool overwrite);
 

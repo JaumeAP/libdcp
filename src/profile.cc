@@ -33,6 +33,7 @@
 
 
 #include "dcp_assert.h"
+#include "exceptions.h"
 #include "profile.h"
 #include <string>
 
@@ -51,7 +52,7 @@ dcp::string_to_profile(std::string const& profile)
 		return dcp::Profile::SMPTE_BV21;
 	}
 
-	DCP_ASSERT(false);
+	throw MiscError("unknown profile \"" + profile + "\"");
 }
 
 

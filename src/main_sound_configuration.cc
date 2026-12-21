@@ -196,6 +196,15 @@ dcp::mca_id_to_channel(string id)
 }
 
 
+/** The ST 428-12 channel symbols start with "ch"; the sign language video one (RDD 52 table 4) does not */
+string
+dcp::mca_tag_symbol(Channel c, MCASoundField field)
+{
+	auto const id = channel_to_mca_id(c, field);
+	return c == Channel::SIGN_LANGUAGE ? id : "ch" + id;
+}
+
+
 string
 dcp::channel_to_mca_id(Channel c, MCASoundField field)
 {

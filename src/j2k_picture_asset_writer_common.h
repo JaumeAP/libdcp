@@ -113,6 +113,19 @@ write_frame_info (MXFWriter& mxf_writer, boost::filesystem::path const& file, Wr
 }
 
 
+/** Finalize the MXF writer if any frames were started, then set the intrinsic duration to the number of frames written */
+template <class MXFWriter>
+void
+finalize_mxf (MXFWriter& mxf_writer, boost::filesystem::path const& file, bool started, int64_t frames_written, int64_t& intrinsic_duration)
+{
+	if (started) {
+		check_mxf (mxf_writer.Finalize(), file, "finalizing");
+	}
+
+	intrinsic_duration = frames_written;
+}
+
+
 /** Finalize an MXF writer that the caller did not finalize, ignoring any error: this runs in a destructor */
 template <class MXFWriter>
 void
@@ -129,9 +142,9 @@ finalize_on_destruction (MXFWriter& mxf_writer, bool finalized)
 
 template <class P, class Q>
 void
-start (J2KPictureAssetWriter* writer, std::shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
+J2KPictureAssetWriter::open_mxf (std::shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
 {
-	asset->set_file (writer->_file);
+	asset->set_file (_file);
 
 	parse_frame (*state, data, size);
 
@@ -148,14 +161,14 @@ start (J2KPictureAssetWriter* writer, std::shared_ptr<P> state, Q* asset, uint8_
 		state->writer_info,
 		state->picture_descriptor,
 		16384,
-		writer->_overwrite
+		_overwrite
 		);
 
 	if (ASDCP_FAILURE(r)) {
 		boost::throw_exception (MXFFileError("could not open MXF file for writing", asset->file()->string(), r));
 	}
 
-	writer->_started = true;
+	_started = true;
 }
 
 

@@ -50,6 +50,7 @@ enum class Profile
 };
 
 
+/** @throw MiscError if the string is not a known profile name */
 dcp::Profile string_to_profile(std::string const& profile);
 std::string profile_to_string(Profile profile);
 

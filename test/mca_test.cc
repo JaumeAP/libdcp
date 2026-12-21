@@ -144,13 +144,23 @@ BOOST_AUTO_TEST_CASE (write_mca_descriptors_to_mxf_test)
 }
 
 
+/** Empty the directory `name`, creating it if necessary, and return it */
+static
+boost::filesystem::path
+prepare_mca_directory(string name)
+{
+	auto const dir = boost::filesystem::path(name);
+	boost::filesystem::remove_all(dir);
+	boost::filesystem::create_directories(dir);
+	return dir;
+}
+
+
 static
 void
 check_mca_descriptors(int suffix, vector<dcp::Channel> extra_active_channels, vector<string> expected_mca_tag_symbols)
 {
-	auto const dir = boost::filesystem::path(fmt::format("build/test/check_mca_descriptors_{}", suffix));
-	boost::filesystem::remove_all(dir);
-	boost::filesystem::create_directories(dir);
+	auto const dir = prepare_mca_directory(fmt::format("build/test/check_mca_descriptors_{}", suffix));
 
 	auto sound_asset = make_shared<dcp::SoundAsset>(dcp::Fraction(24, 1), 48000, 16, dcp::LanguageTag("en-US"), dcp::Standard::SMPTE);
 	auto writer = sound_asset->start_write(dir / "mxf.mxf", extra_active_channels, dcp::SoundAsset::AtmosSync::DISABLED, dcp::SoundAsset::MCASubDescriptors::ENABLED);
@@ -281,9 +291,7 @@ BOOST_AUTO_TEST_CASE(write_correct_mca_descriptors)
 /** The sign language video channel label has the values of SMPTE RDD 52 table 4 (from ISDCF Doc 13) */
 BOOST_AUTO_TEST_CASE(write_sign_language_video_mca_descriptor)
 {
-	auto const dir = boost::filesystem::path("build/test/write_sign_language_video_mca_descriptor");
-	boost::filesystem::remove_all(dir);
-	boost::filesystem::create_directories(dir);
+	auto const dir = prepare_mca_directory("build/test/write_sign_language_video_mca_descriptor");
 
 	auto sound_asset = make_shared<dcp::SoundAsset>(dcp::Fraction(24, 1), 48000, 16, dcp::LanguageTag("ca"), dcp::Standard::SMPTE);
 	auto writer = sound_asset->start_write(dir / "mxf.mxf", { dcp::Channel::SIGN_LANGUAGE }, dcp::SoundAsset::AtmosSync::DISABLED, dcp::SoundAsset::MCASubDescriptors::ENABLED);

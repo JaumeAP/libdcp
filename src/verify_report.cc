@@ -60,7 +60,7 @@ void write_line(File& file, string format)
 template <typename... Args>
 void write_line(File& file, string format, Args... args)
 {
-	file.puts(fmt::format(format + "\n", std::forward<Args>(args)...).c_str());
+	file.puts(fmt::format(fmt::runtime(format + "\n"), std::forward<Args>(args)...).c_str());
 }
 
 

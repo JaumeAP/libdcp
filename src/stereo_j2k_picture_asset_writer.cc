@@ -71,7 +71,7 @@ StereoJ2KPictureAssetWriter::~StereoJ2KPictureAssetWriter()
 void
 StereoJ2KPictureAssetWriter::start (uint8_t const * data, int size)
 {
-	dcp::start (this, _state, _picture_asset, data, size);
+	open_mxf (_state, _picture_asset, data, size);
 	_picture_asset->set_frame_rate (Fraction (_picture_asset->edit_rate().numerator * 2, _picture_asset->edit_rate().denominator));
 }
 
@@ -133,10 +133,6 @@ StereoJ2KPictureAssetWriter::fake_write(J2KFrameInfo const& info)
 bool
 StereoJ2KPictureAssetWriter::finalize ()
 {
-	if (_started) {
-		check_mxf (_state->mxf_writer.Finalize(), _file, "finalizing");
-	}
-
-	_picture_asset->_intrinsic_duration = _frames_written;
+	finalize_mxf (_state->mxf_writer, _file, _started, _frames_written, _picture_asset->_intrinsic_duration);
 	return J2KPictureAssetWriter::finalize ();
 }

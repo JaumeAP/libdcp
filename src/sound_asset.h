@@ -46,6 +46,7 @@
 #include "metadata.h"
 #include "sound_frame.h"
 #include "sound_asset_reader.h"
+#include <set>
 
 
 namespace dcp {

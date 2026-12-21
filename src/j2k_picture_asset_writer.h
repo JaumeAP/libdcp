@@ -69,8 +69,9 @@ public:
 	J2KFrameInfo write(Data const& data);
 
 protected:
+	/** Open the MXF file for writing, setting up the asset and the picture descriptor from the first frame */
 	template <class P, class Q>
-	friend void start (J2KPictureAssetWriter *, std::shared_ptr<P>, Q *, uint8_t const *, int);
+	void open_mxf (std::shared_ptr<P> state, Q* asset, uint8_t const * data, int size);
 
 	J2KPictureAssetWriter (J2KPictureAsset *, boost::filesystem::path, bool);
 

@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 4.5.1)
 
 # No universal binaries: on Apple the build targets only the arm64 slice.
 if(APPLE)
-    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Apple architectures (arm64 only)" FORCE)
+    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Apple architectures (arm64 only)")
 endif()
 
 project(libdcp LANGUAGES C CXX)
@@ -40,7 +40,8 @@ include(CheckCXXSourceCompiles)
 find_package(PkgConfig REQUIRED)
 
 # Apple silicon: compile for the newest chip generation that both this Mac and its
-# Apple clang know (build-rules toolchain, item 6). A Mac with an M5 gets apple-m5.
+# Apple clang know. A Mac with an M5 gets apple-m5. Set LIBDCP_MCPU to override it.
+set(LIBDCP_MCPU "" CACHE STRING "Apple CPU for -mcpu, for example apple-m5; empty detects it from this Mac")
 if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
     execute_process(
         COMMAND sysctl -n machdep.cpu.brand_string
@@ -49,23 +50,22 @@ if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
         ERROR_QUIET
     )
     string(REGEX MATCH "M([0-9]+)" _ "${LIBDCP_CPU_BRAND}")
-    if(CMAKE_MATCH_1)
+    if(CMAKE_MATCH_1 AND LIBDCP_MCPU STREQUAL "")
         set(LIBDCP_CHIP_GEN ${CMAKE_MATCH_1})
         execute_process(
             COMMAND ${CMAKE_CXX_COMPILER} -mcpu=help
             OUTPUT_VARIABLE LIBDCP_CPU_HELP
-            ERROR_QUIET
+            ERROR_VARIABLE LIBDCP_CPU_HELP
         )
-        set(LIBDCP_MCPU "")
         foreach(gen RANGE ${LIBDCP_CHIP_GEN} 1 -1)
             if(LIBDCP_MCPU STREQUAL "" AND LIBDCP_CPU_HELP MATCHES "apple-m${gen}")
                 set(LIBDCP_MCPU "apple-m${gen}")
             endif()
         endforeach()
-        if(NOT LIBDCP_MCPU STREQUAL "")
-            add_compile_options(-mcpu=${LIBDCP_MCPU})
-            message(STATUS "libdcp: chip ${LIBDCP_CPU_BRAND}, compiling for -mcpu=${LIBDCP_MCPU}")
-        endif()
+    endif()
+    if(NOT LIBDCP_MCPU STREQUAL "")
+        add_compile_options(-mcpu=${LIBDCP_MCPU})
+        message(STATUS "libdcp: chip ${LIBDCP_CPU_BRAND}, compiling for -mcpu=${LIBDCP_MCPU}")
     endif()
     cmake_host_system_information(RESULT LIBDCP_MEM_MB QUERY TOTAL_PHYSICAL_MEMORY)
     message(STATUS "libdcp: ${LIBDCP_MEM_MB} MiB RAM, ${LIBDCP_CPU_BRAND}")
@@ -73,7 +73,11 @@ endif()
 
 # Dependencies, as in the wscript configure step.
 pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl)
-pkg_check_modules(XMLPP REQUIRED IMPORTED_TARGET libxml++-4.0)
+# libxml++ 5 is probed first, then 4.0, as in the wscript (try_xmlpp_api).
+pkg_check_modules(XMLPP IMPORTED_TARGET libxml++-5.0)
+if(NOT XMLPP_FOUND)
+    pkg_check_modules(XMLPP REQUIRED IMPORTED_TARGET libxml++-4.0)
+endif()
 pkg_check_modules(XMLSEC1 REQUIRED IMPORTED_TARGET xmlsec1-openssl)
 pkg_check_modules(OPENJPEG REQUIRED IMPORTED_TARGET libopenjp2>=2.5.0)
 pkg_check_modules(ASDCPLIB REQUIRED IMPORTED_TARGET libasdcp-dcpomatic>=0.1.3)
@@ -133,7 +137,7 @@ if(LIBDCP_HAVE_NUMGBITS)
     list(APPEND LIBDCP_DEFINES LIBDCP_HAVE_NUMGBITS)
 endif()
 
-# libxml++ 5 is a different API; waf picks it up by probing the pkg-config name.
+# libxml++ 5 is a different API: define the macro from the version that was found.
 if(XMLPP_VERSION VERSION_GREATER_EQUAL "5.0")
     list(APPEND LIBDCP_DEFINES LIBDCP_XMLPP_5)
 endif()
@@ -381,6 +385,7 @@ if(LIBDCP_TESTS)
         test/utf8_test.cc
         test/v_align_test.cc
         test/verify_test.cc
+        test/verify_vf_test.cc
         test/verify_report_test.cc
     )
     if(LIBDCP_MPEG2_TRANSCODE)
@@ -395,6 +400,7 @@ if(LIBDCP_TESTS)
     target_link_libraries(tests PRIVATE dcp${LIBDCP_API_VERSION} Boost::unit_test_framework)
 
     # The unit tests need the private test data (../libdcp-test-private_v1.12.x); see run/tests.
-    add_test(NAME libdcp_unit_tests COMMAND tests -- ${CMAKE_SOURCE_DIR}/../libdcp-test-private_v1.12.x)
+    file(STRINGS ${CMAKE_SOURCE_DIR}/run/private-data-dir LIBDCP_PRIVATE_DATA_DIR)
+    add_test(NAME libdcp_unit_tests COMMAND tests -- ${CMAKE_SOURCE_DIR}/../${LIBDCP_PRIVATE_DATA_DIR})
     set_tests_properties(libdcp_unit_tests PROPERTIES ENVIRONMENT "LIBDCP_RESOURCES=${CMAKE_SOURCE_DIR}")
 endif()

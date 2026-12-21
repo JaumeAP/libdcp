@@ -947,6 +947,21 @@ struct State
 	int disable_formatting;
 };
 
+/* libxml++ 4 returns Glib::ustring for names and values, libxml++ 5 returns std::string */
+#ifdef LIBDCP_XMLPP_5
+string
+raw_xml_string(string const& s)
+{
+	return s;
+}
+#else
+string
+raw_xml_string(Glib::ustring const& s)
+{
+	return s.raw();
+}
+#endif
+
 }
 
 
@@ -977,11 +992,7 @@ format_xml_node (xmlpp::Node const* node, State& state)
 		state.xml += "<" + element->get_name();
 
 		for (auto attribute: element->get_attributes()) {
-#ifdef LIBDCP_XMLPP_5
-			state.xml += fmt::format(" {}=\"{}\"", attribute->get_name(), attribute->get_value());
-#else
-			state.xml += fmt::format(" {}=\"{}\"", attribute->get_name().raw(), attribute->get_value().raw());
-#endif
+			state.xml += fmt::format(" {}=\"{}\"", raw_xml_string(attribute->get_name()), raw_xml_string(attribute->get_value()));
 		}
 
 		if (children.empty()) {
@@ -1001,11 +1012,7 @@ format_xml_node (xmlpp::Node const* node, State& state)
 				state.xml += "\n" + string(state.indent * 2, ' ');
 			}
 
-#ifdef LIBDCP_XMLPP_5
-			state.xml += fmt::format("</{}>", element->get_name());
-#else
-			state.xml += fmt::format("</{}>", element->get_name().raw());
-#endif
+			state.xml += fmt::format("</{}>", raw_xml_string(element->get_name()));
 
 			if (should_disable_formatting) {
 				--state.disable_formatting;
@@ -1042,11 +1049,7 @@ TextAsset::format_xml(xmlpp::Document const& document, optional<pair<string, str
 	}
 
 	for (auto attribute: root->get_attributes()) {
-#ifdef LIBDCP_XMLPP_5
-		state.xml += fmt::format(" {}=\"{}\"", attribute->get_name(), attribute->get_value());
-#else
-		state.xml += fmt::format(" {}=\"{}\"", attribute->get_name().raw(), attribute->get_value().raw());
-#endif
+		state.xml += fmt::format(" {}=\"{}\"", raw_xml_string(attribute->get_name()), raw_xml_string(attribute->get_value()));
 	}
 
 	state.xml += ">";
@@ -1055,11 +1058,7 @@ TextAsset::format_xml(xmlpp::Document const& document, optional<pair<string, str
 		format_xml_node(child, state);
 	}
 
-#ifdef LIBDCP_XMLPP_5
-	state.xml += fmt::format("\n</{}>\n", root->get_name());
-#else
-	state.xml += fmt::format("\n</{}>\n", root->get_name().raw());
-#endif
+	state.xml += fmt::format("\n</{}>\n", raw_xml_string(root->get_name()));
 
 	return state.xml;
 }
