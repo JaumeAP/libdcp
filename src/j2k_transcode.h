@@ -62,8 +62,11 @@ extern std::shared_ptr<OpenJPEGImage> decompress_j2k (uint8_t const * data, int6
 extern std::shared_ptr<OpenJPEGImage> decompress_j2k (Data const& data, int reduce);
 extern std::shared_ptr<OpenJPEGImage> decompress_j2k (std::shared_ptr<const Data> data, int reduce);
 
-/** @xyz Picture to compress.  Parts of xyz's data WILL BE OVERWRITTEN by libopenjpeg so xyz cannot be re-used
- *  after this call; see opj_j2k_encode where if l_reuse_data is false it will set l_tilec->data = l_img_comp->data.
+/** @param xyz Picture to compress.  This call EMPTIES xyz even though it is passed as const: when compression
+ *  starts, libopenjpeg moves each component's data pointer into its own copy of the image and sets the pointer
+ *  in xyz to null (see opj_j2k_start_compress in j2k.c), then frees the data when the codec is destroyed.
+ *  After this call xyz->data(c) returns null for every component, so xyz cannot be re-used; make a new image
+ *  (or keep a copy of the data) to encode or read the same picture again.
  *  @param metal true to request use of the macOS Metal encoding backend in openjpeg via METAL_T1=YES.
  */
 extern ArrayData compress_j2k(
