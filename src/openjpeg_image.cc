@@ -122,7 +122,7 @@ OpenJPEGImage::OpenJPEGImage (OpenJPEGImage const & other)
 
 	if (src.icc_profile_len > 0) {
 		_opj_image->icc_profile_buf = reinterpret_cast<OPJ_BYTE*> (malloc (src.icc_profile_len));
-		DCP_ASSERT (_opj_image->icc_profile_buf);
+	DCP_ASSERT (_opj_image->icc_profile_buf);
 		memcpy (_opj_image->icc_profile_buf, src.icc_profile_buf, src.icc_profile_len);
 		_opj_image->icc_profile_len = src.icc_profile_len;
 	}

@@ -100,8 +100,8 @@ StereoJ2KPictureAsset::equals(shared_ptr<const Asset> other, EqualityOptions con
 	if (!j2k_files_descriptors_equal<ASDCP::JP2K::MXFSReader> (*file(), *other->file(), [&](auto const& a, auto const& b) {
 		    return descriptor_equals (a, b, note);
 	    })) {
-		return false;
-	}
+			return false;
+		}
 
 	auto const reader = start_read ();
 	auto const other_reader = other_picture->start_read ();
@@ -114,17 +114,17 @@ StereoJ2KPictureAsset::equals(shared_ptr<const Asset> other, EqualityOptions con
 
 			auto const left = frame_buffer_equals (
 				i, opt, frame_note,
-				frame_A->left()->data(), frame_A->left()->size(),
-				frame_B->left()->data(), frame_B->left()->size()
+			    frame_A->left()->data(), frame_A->left()->size(),
+			    frame_B->left()->data(), frame_B->left()->size()
 				);
 			if (!left && !opt.keep_going) {
 				return false;
-			}
+		}
 
 			auto const right = frame_buffer_equals (
 				i, opt, frame_note,
-				frame_A->right()->data(), frame_A->right()->size(),
-				frame_B->right()->data(), frame_B->right()->size()
+			    frame_A->right()->data(), frame_A->right()->size(),
+			    frame_B->right()->data(), frame_B->right()->size()
 				);
 			return left && right;
 		});

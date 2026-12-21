@@ -82,7 +82,7 @@ enum class Marker : uint8_t {
 	SOT = 0x90,
 	SOD = 0x93,
 	EOC = 0xd9
-};
+		};
 
 
 optional<Marker>
@@ -92,10 +92,10 @@ marker_from_id (uint8_t id)
 	                     Marker::QCC, Marker::POC, Marker::COM, Marker::SOT, Marker::SOD, Marker::EOC }) {
 		if (static_cast<uint8_t>(m) == id) {
 			return m;
-		}
-	}
-	return {};
-}
+				}
+			}
+			return {};
+			}
 
 
 /** Bounds-checked reader over the bytes of a codestream */
@@ -175,13 +175,13 @@ public:
 private:
 	void require_remaining (ptrdiff_t n) const {
 		if (_end - _ptr < n) {
-			throw InvalidCodestream("unexpected end of file");
-		}
+				throw InvalidCodestream ("unexpected end of file");
+			}
 	}
 
 	uint8_t const * _ptr;
 	uint8_t const * _end;
-};
+		};
 
 
 /** Values that a DCP codestream must have, which depend on whether it is 2K or 4K */
@@ -191,7 +191,7 @@ struct ProfileParams {
 	int cod_transform_levels;
 	int cod_precinct_sizes;
 	int poc_markers;
-};
+		};
 
 
 constexpr ProfileParams profile_2k { 3, 1, 5, 6, 0 };
@@ -203,7 +203,7 @@ struct PocField {
 	char const * name;
 	int width;
 	int expected;
-};
+		};
 
 
 constexpr PocField poc_fields[] = {
@@ -220,7 +220,7 @@ constexpr PocField poc_fields[] = {
 	{ "second REpoc", 8, 7 },
 	{ "second CEpoc", 8, 3 },
 	{ "second Ppoc", 8, 4 },
-};
+		};
 
 
 class CodestreamVerifier
@@ -298,17 +298,17 @@ private:
 			_reader.require_8 (1, "invalid horizontal subsampling factor {}");
 			_reader.require_8 (1, "invalid vertical subsampling factor {}");
 		}
-	}
+		}
 
 	void read_markers ()
-	{
+		{
 		while (!_reader.at_end()) {
 			_reader.require_8(0xff, "missing marker start byte");
 			auto const id = _reader.get_8();
 			auto const marker = marker_from_id (id);
 			if (!marker) {
 				throw InvalidCodestream(fmt::format("unknown marker {:02x}", id));
-			}
+				}
 
 			switch (*marker) {
 			case Marker::SOT:
@@ -342,7 +342,7 @@ private:
 			case Marker::SOC:
 			case Marker::EOC:
 				break;
-			}
+				}
 		}
 	}
 
@@ -360,15 +360,15 @@ private:
 				)).set_tile_parts(tile_parts));
 		}
 		if (tile_part_length > _max_tile_part_size) {
-			VerificationNote note{VerificationNote::Code::INVALID_JPEG2000_TILE_PART_SIZE};
+					VerificationNote note{VerificationNote::Code::INVALID_JPEG2000_TILE_PART_SIZE};
 			note.set_frame(_frame_index);
 			note.set_frame_rate(dcp::Fraction(_frame_rate, 1));
-			note.set_component(tile_part_index);
-			note.set_size_in_bytes(tile_part_length);
+					note.set_component(tile_part_index);
+					note.set_size_in_bytes(tile_part_length);
 			add(note);
-		}
+				}
 		_main_header_finished = true;
-	}
+				}
 
 	void read_cod ()
 	{
@@ -380,36 +380,36 @@ private:
 		_reader.require_8(1, "invalid multi-component transform flag {}");
 		_reader.require_8(_profile.cod_transform_levels, "invalid number of transform levels {}");
 		auto const log_code_block_width = _reader.get_8();
-		if (log_code_block_width != 3) {
+				if (log_code_block_width != 3) {
 			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_CODE_BLOCK_WIDTH).set_code_block_width(4 * (2 << log_code_block_width)));
-		}
+				}
 		auto const log_code_block_height = _reader.get_8();
-		if (log_code_block_height != 3) {
+				if (log_code_block_height != 3) {
 			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_CODE_BLOCK_HEIGHT).set_code_block_height(4 * (2 << log_code_block_height)));
-		}
+				}
 		_reader.require_8(0, "invalid mode variations");
 		_reader.require_8(0, "invalid wavelet transform type {}"); // 9/7 irreversible
 		require_precinct_sizes(_profile.cod_precinct_sizes);
-	}
+				}
 
 	void read_coc ()
 	{
 		_reader.get_16(); // length
 		auto const coc_component_number = _reader.get_8();
-		/* I don't know if this is really a requirement, but it seems to make sense that there should only
-		 * be components 0, 1 and 2.  DoM bug #2395 is about a DCP with COC component number 1 which seems
-		 * like it should be OK.
-		 */
-		if (coc_component_number > 2) {
+				/* I don't know if this is really a requirement, but it seems to make sense that there should only
+				 * be components 0, 1 and 2.  DoM bug #2395 is about a DCP with COC component number 1 which seems
+				 * like it should be OK.
+				 */
+				if (coc_component_number > 2) {
 			throw InvalidCodestream(fmt::format("invalid COC component number {}", coc_component_number));
-		}
+				}
 		_reader.require_8(1, "invalid coding style {}");
 		_reader.require_8(5, "invalid number of transform levels {}");
 		_reader.require_8(3, "invalid code block width exponent {}");
 		_reader.require_8(3, "invalid code block height exponent {}");
 		_reader.require_8(0, "invalid mode variations");
 		require_precinct_sizes(6);
-	}
+				}
 
 	void read_qcd ()
 	{
@@ -422,9 +422,9 @@ private:
 				VerificationNote::Code::INVALID_JPEG2000_GUARD_BITS_FOR_2K,
 				VerificationNote::Code::INVALID_JPEG2000_GUARD_BITS_FOR_4K
 				)).set_guard_bits(guard_bits));
-		}
+					}
 		_reader.skip (L_qcd - 3);
-	}
+					}
 
 	void read_poc ()
 	{
@@ -441,8 +441,8 @@ private:
 					.set_poc_marker(found)
 					.set_error(fmt::format("invalid {} {}", field.name, found)));
 			}
+			}
 		}
-	}
 
 	/** Precinct sizes are 0x77 for the first resolution and 0x88 for the others */
 	void require_precinct_sizes (int count)
@@ -479,7 +479,7 @@ private:
 		if (!_tlm) {
 			add({ VerificationNote::Code::MISSING_JPEG2000_TLM_MARKER });
 		}
-	}
+		}
 
 	CodestreamReader _reader;
 	int _frame_index;
