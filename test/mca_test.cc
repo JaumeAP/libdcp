@@ -325,5 +325,9 @@ BOOST_AUTO_TEST_CASE(write_sign_language_video_mca_descriptor)
 		BOOST_CHECK_EQUAL(string(buffer), "ca");
 	}
 	BOOST_CHECK_EQUAL(found, 1);
+
+	/* And libdcp reads it back as a labelled channel */
+	dcp::SoundAsset check(dir / "mxf.mxf");
+	BOOST_CHECK(check.labelled_channels().count(static_cast<int>(dcp::Channel::SIGN_LANGUAGE)) == 1);
 }
 

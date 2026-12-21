@@ -80,6 +80,7 @@
 #include <xercesc/util/PlatformUtils.hpp>
 #include <fmt/format.h>
 #include <boost/algorithm/string.hpp>
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -1128,6 +1129,10 @@ verify_closed_caption_details(Context& context, vector<shared_ptr<Reel>> reels)
 		context.reel_index = reel_index;
 		dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
 		for (auto ccap: reel->closed_captions()) {
+			if (!ccap->asset_ref().resolved()) {
+				/* The asset is not in this DCP (so this is a VF) */
+				continue;
+			}
 			auto reel_xml = ccap->asset()->raw_xml();
 			if (!reel_xml) {
 				context.add_note(VerificationNote::Code::MISSED_CHECK_OF_ENCRYPTED);
@@ -1297,6 +1302,14 @@ verify_text_details(Context& context, vector<shared_ptr<Reel>> reels)
 	}
 
 	for (auto i = 0U; i < reels[0]->closed_captions().size(); ++i) {
+		auto const all_resolved = std::all_of(reels.begin(), reels.end(), [i](shared_ptr<Reel> reel) {
+			return i >= reel->closed_captions().size() || reel->closed_captions()[i]->asset_ref().resolved();
+		});
+		if (!all_resolved) {
+			/* At least one of the assets is not in this DCP (so this is a VF) */
+			continue;
+		}
+
 		verify_text_details(context, reels, reels[0]->closed_captions()[i]->edit_rate().numerator,
 			[i](shared_ptr<Reel> reel) {
 				return reel->closed_captions()[i]->id();
@@ -1705,6 +1718,12 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 					).set_error(fmt::format("MainSoundConfiguration has {} channels but sound assets have {}", msc->channels(), *context.audio_channels))
 				);
 			}
+			auto const reels = cpl->reels();
+			auto const has_atmos = std::any_of(reels.begin(), reels.end(), [](shared_ptr<const Reel> reel) { return static_cast<bool>(reel->atmos()); });
+			auto const sync = static_cast<int>(Channel::SYNC_SIGNAL);
+			if (msc->valid() && has_atmos && sync < msc->channels() && msc->mapping(sync) != Channel::SYNC_SIGNAL) {
+				context.add_note(VerificationNote::Code::MISSING_FSK_SYNC_LABEL, cpl->file().get());
+			}
 		}
 
 		if (have_main_subtitle && have_no_main_subtitle) {
@@ -1769,7 +1788,7 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 			context.reel_index = reel_index;
 			dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
 			for (auto i: reel->closed_captions()) {
-				if (i->asset()) {
+				if (i->asset_ref().resolved()) {
 					verify_text_lines_and_characters(i->asset(), 32, 32, &result);
 				}
 			}
@@ -2215,6 +2234,8 @@ dcp::note_to_string(VerificationNote note, function<string (string)> process_str
 		return compose("The CPL {} has no <ContentVersion> tag", note.cpl_id().get());
 	case VerificationNote::Code::INVALID_PKL_NAMESPACE:
 		return compose("The namespace {} in PKL {} is invalid", *note.xml_namespace(), note.file()->filename().string());
+	case VerificationNote::Code::MISSING_FSK_SYNC_LABEL:
+		return compose("The CPL {} has Atmos, so its sound carries the FSK sync signal on channel 14, but its <MainSoundConfiguration> does not label channel 14 FSKSync", filename());
 	}
 
 	return "";
@@ -2286,6 +2307,7 @@ dcp::VerificationNote::type() const
 	case Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_2K:
 	case Code::INCORRECT_JPEG2000_POC_MARKER_COUNT_FOR_4K:
 	case Code::MISSING_JPEG2000_TLM_MARKER:
+	case Code::MISSING_FSK_SYNC_LABEL:
 		return Type::BV21_ERROR;
 	case Code::DUPLICATE_ASSET_ID_IN_ASSETMAP:
 	case Code::DUPLICATE_ASSET_ID_IN_PKL:
