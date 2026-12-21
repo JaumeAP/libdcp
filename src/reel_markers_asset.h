@@ -48,16 +48,16 @@ namespace dcp {
 class ReelMarkersAsset : public ReelAsset
 {
 public:
-	ReelMarkersAsset (Fraction edit_rate, int64_t intrinsic_duration);
-	explicit ReelMarkersAsset (std::shared_ptr<const cxml::Node>);
+	explicit ReelMarkersAsset(Fraction edit_rate);
+	explicit ReelMarkersAsset(std::shared_ptr<const cxml::Node>);
 
 	xmlpp::Element* write_to_cpl(xmlpp::Element* node, Standard standard) const override;
 	bool equals(std::shared_ptr<const ReelMarkersAsset>, EqualityOptions const&, NoteHandler) const;
 
-	void set (Marker, Time);
-	void unset (Marker);
-	boost::optional<Time> get (Marker m) const;
-	std::map<Marker, Time> get () const {
+	void set(Marker, Time);
+	void unset(Marker);
+	boost::optional<Time> get(Marker m) const;
+	std::map<Marker, Time> get() const {
 		return _markers;
 	}
 
@@ -65,6 +65,9 @@ protected:
 	std::string cpl_node_name() const override;
 
 private:
+	int editable_units(Time t) const;
+	void update_intrinsic_duration();
+
 	std::map<Marker, Time> _markers;
 };
 

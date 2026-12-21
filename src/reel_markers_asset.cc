@@ -52,20 +52,20 @@ using std::shared_ptr;
 using namespace dcp;
 
 
-ReelMarkersAsset::ReelMarkersAsset (Fraction edit_rate, int64_t intrinsic_duration)
-	: ReelAsset (make_uuid(), edit_rate, intrinsic_duration, {})
+ReelMarkersAsset::ReelMarkersAsset(Fraction edit_rate)
+	: ReelAsset(make_uuid(), edit_rate, 0, {})
 {
 
 }
 
 
-ReelMarkersAsset::ReelMarkersAsset (cxml::ConstNodePtr node)
-	: ReelAsset (node)
+ReelMarkersAsset::ReelMarkersAsset(cxml::ConstNodePtr node)
+	: ReelAsset(node)
 {
-	auto list = node->node_child ("MarkerList");
-	DCP_ASSERT (list);
+	auto list = node->node_child("MarkerList");
+	DCP_ASSERT(list);
 	for (auto i: list->node_children("Marker")) {
-		set (marker_from_string(i->string_child("Label")), dcp::Time(i->number_child<int64_t>("Offset"), edit_rate().as_float(), edit_rate().numerator));
+		_markers[marker_from_string(i->string_child("Label"))] = dcp::Time(i->number_child<int64_t>("Offset"), edit_rate().as_float(), edit_rate().numerator);
 	}
 }
 
@@ -77,25 +77,48 @@ ReelMarkersAsset::cpl_node_name() const
 }
 
 
-void
-ReelMarkersAsset::set (Marker m, Time t)
+int
+ReelMarkersAsset::editable_units(Time t) const
 {
-	_markers[m] = t;
+	int const tcr = edit_rate().numerator / edit_rate().denominator;
+	return t.as_editable_units_ceil(tcr);
 }
 
 
 void
-ReelMarkersAsset::unset (Marker m)
+ReelMarkersAsset::update_intrinsic_duration()
 {
-	_markers.erase (m);
+	Time latest;
+	for (auto i: _markers) {
+		if (i.second > latest) {
+			latest = i.second;
+		}
+	}
+	_intrinsic_duration = editable_units(latest) + 1;
+}
+
+
+void
+ReelMarkersAsset::set(Marker m, Time t)
+{
+	_markers[m] = t;
+	update_intrinsic_duration();
+}
+
+
+void
+ReelMarkersAsset::unset(Marker m)
+{
+	_markers.erase(m);
+	update_intrinsic_duration();
 }
 
 
 optional<Time>
-ReelMarkersAsset::get (Marker m) const
+ReelMarkersAsset::get(Marker m) const
 {
-	auto i = _markers.find (m);
-	if (i == _markers.end ()) {
+	auto i = _markers.find(m);
+	if (i == _markers.end()) {
 		return {};
 	}
 	return i->second;
@@ -105,8 +128,7 @@ ReelMarkersAsset::get (Marker m) const
 xmlpp::Element*
 ReelMarkersAsset::write_to_cpl(xmlpp::Element* node, Standard standard) const
 {
-	int const tcr = edit_rate().numerator / edit_rate().denominator;
-	auto asset = ReelAsset::write_to_cpl (node, standard);
+	auto asset = ReelAsset::write_to_cpl(node, standard);
 	auto ml = cxml::add_child(asset, "MarkerList");
 
 	std::list<std::pair<Marker, Time>> sorted;
@@ -121,7 +143,7 @@ ReelMarkersAsset::write_to_cpl(xmlpp::Element* node, Standard standard) const
 	for (auto const& i: sorted) {
 		auto m = cxml::add_child(ml, "Marker");
 		cxml::add_text_child(m, "Label", marker_to_string(i.first));
-		cxml::add_text_child(m, "Offset", fmt::to_string(i.second.as_editable_units_ceil(tcr)));
+		cxml::add_text_child(m, "Offset", fmt::to_string(editable_units(i.second)));
 	}
 
 	return asset;

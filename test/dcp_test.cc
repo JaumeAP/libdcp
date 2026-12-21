@@ -104,7 +104,7 @@ BOOST_AUTO_TEST_CASE (dcp_test2)
 	cpl->set_issuer ("OpenDCP 0.0.25");
 	cpl->set_creator ("OpenDCP 0.0.25");
 	cpl->set_issue_date ("2012-07-17T04:45:18+00:00");
-	cpl->set_annotation_text ("A Test DCP");
+	cpl->set_annotation_text(string{"A Test DCP"});
 
 	auto mp = make_shared<dcp::StereoJ2KPictureAsset>(dcp::Fraction (24, 1), dcp::Standard::SMPTE);
 	mp->set_metadata (mxf_meta);
@@ -289,7 +289,7 @@ BOOST_AUTO_TEST_CASE (dcp_test5)
 	cpl->set_issuer ("OpenDCP 0.0.25");
 	cpl->set_creator ("OpenDCP 0.0.25");
 	cpl->set_issue_date ("2012-07-17T04:45:18+00:00");
-	cpl->set_annotation_text ("A Test DCP");
+	cpl->set_annotation_text(string{"A Test DCP"});
 
 	auto mp = make_shared<dcp::MonoJ2KPictureAsset>(dcp::Fraction (24, 1), dcp::Standard::SMPTE);
 	mp->set_metadata (mxf_meta);
@@ -569,4 +569,49 @@ BOOST_AUTO_TEST_CASE(can_write_vf_xml)
 	dcp.add(cpl);
 	dcp.write_xml();
 }
+
+
+BOOST_AUTO_TEST_CASE(can_edit_pkl_annotation_text)
+{
+	auto original_dcp = dcp::DCP("test/data/DCP");
+	original_dcp.read();
+
+	auto copy_path = boost::filesystem::path("build/test/can_edit_pkl_annotation_text");
+	dcp::filesystem::remove_all(copy_path);
+	dcp::filesystem::create_directories(copy_path);
+	for (auto file: dcp::filesystem::directory_iterator("test/data/DCP")) {
+		dcp::filesystem::copy_file(file, copy_path / file.path().filename());
+	}
+
+	auto copy_dcp = dcp::DCP(copy_path);
+	copy_dcp.read();
+
+	/* Change the first PKL asset's annotation text and write the XML */
+	auto pkl = copy_dcp.pkls().at(0);
+	pkl->assets().at(0)->set_annotation_text(string{"frobozz"});
+	copy_dcp.write_xml();
+
+	/* Reload what we just wrote */
+	auto check_dcp = dcp::DCP(copy_path);
+	check_dcp.read();
+
+	/* Check that the one asset's annotation text got updated */
+	auto original_assets = original_dcp.pkls().at(0)->assets();
+	auto new_assets = check_dcp.pkls().at(0)->assets();
+
+	auto i = original_assets.begin();
+	auto j = new_assets.begin();
+
+	BOOST_CHECK((*j)->annotation_text().get_value_or("") == "frobozz");
+	i++;
+	j++;
+
+	while (i != original_assets.end()) {
+		BOOST_CHECK(j != new_assets.end());
+		BOOST_CHECK((*i)->annotation_text() == (*j)->annotation_text());
+		++i;
+		++j;
+	}
+}
+
 

@@ -48,7 +48,6 @@ LIBDCP_ENABLE_WARNINGS
 
 using std::string;
 using std::pair;
-using std::make_pair;
 using std::shared_ptr;
 using namespace dcp;
 
@@ -116,3 +115,9 @@ ReelAtmosAsset::can_be_read() const
 	return asset()->can_be_read();
 }
 
+
+shared_ptr<ReelAtmosAsset>
+ReelAtmosAsset::clone() const
+{
+	return std::make_shared<ReelAtmosAsset>(*this);
+}

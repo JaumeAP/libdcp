@@ -350,7 +350,7 @@ make_simple (boost::filesystem::path path, int reels, int frames, dcp::Standard 
 	boost::filesystem::create_directories (path);
 	auto d = make_shared<dcp::DCP>(path);
 	auto cpl = make_shared<dcp::CPL>("A Test DCP", dcp::ContentKind::TRAILER, standard);
-	cpl->set_annotation_text ("A Test DCP");
+	cpl->set_annotation_text(string{"A Test DCP"});
 	cpl->set_issuer ("OpenDCP 0.0.25");
 	cpl->set_creator ("OpenDCP 0.0.25");
 	cpl->set_issue_date ("2012-07-17T04:45:18+00:00");
@@ -374,7 +374,7 @@ make_simple (boost::filesystem::path path, int reels, int frames, dcp::Standard 
 			shared_ptr<dcp::ReelSoundAsset>(new dcp::ReelSoundAsset(ms, 0))
 			);
 
-		auto markers = make_shared<dcp::ReelMarkersAsset>(dcp::Fraction(24, 1), frames);
+		auto markers = make_shared<dcp::ReelMarkersAsset>(dcp::Fraction(24, 1));
 		if (i == 0) {
 			markers->set (dcp::Marker::FFOC, dcp::Time(0, 0, 0, 1, 24));
 		}
@@ -426,7 +426,7 @@ simple_text()
 shared_ptr<dcp::ReelMarkersAsset>
 simple_markers (int frames)
 {
-	auto markers = make_shared<dcp::ReelMarkersAsset>(dcp::Fraction(24, 1), frames);
+	auto markers = make_shared<dcp::ReelMarkersAsset>(dcp::Fraction(24, 1));
 	markers->set (dcp::Marker::FFOC, dcp::Time(1, 24, 24));
 	markers->set (dcp::Marker::LFOC, dcp::Time(frames - 1, 24, 24));
 	return markers;
