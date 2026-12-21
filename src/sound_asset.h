@@ -111,6 +111,11 @@ public:
 	}
 
 	/** @return Channel indices (0-indexed) that have an MCA audio channel label */
+	/** @return An estimate of the number of channels that are actually in use: one more than the highest
+	 *  labelled channel, or the channel count if no channel is labelled.  Kept from 1.11.x; prefer labelled_channels().
+	 */
+	int active_channels() const;
+
 	std::set<int> labelled_channels() const;
 
 	/** @return sampling rate in Hz */

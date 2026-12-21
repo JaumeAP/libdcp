@@ -100,20 +100,21 @@ OpenJPEGImage::OpenJPEGImage (OpenJPEGImage const & other)
 	/* opj_image_create allocates each component's data at its own size, so copies of images with a
 	 * non-zero origin or a reduced size are sized correctly.
 	 */
-	_opj_image = opj_image_create (src.numcomps, cmptparm.data(), src.color_space);
-	if (_opj_image == nullptr) {
+	/* Owned by a unique_ptr until the copy is complete, so a throw below does not leak it */
+	Ptr image (opj_image_create (src.numcomps, cmptparm.data(), src.color_space), &opj_image_destroy);
+	if (!image) {
 		throw std::runtime_error ("could not create libopenjpeg image");
 	}
 
-	_opj_image->x0 = src.x0;
-	_opj_image->y0 = src.y0;
-	_opj_image->x1 = src.x1;
-	_opj_image->y1 = src.y1;
+	image->x0 = src.x0;
+	image->y0 = src.y0;
+	image->x1 = src.x1;
+	image->y1 = src.y1;
 
 	for (OPJ_UINT32 i = 0; i < src.numcomps; ++i) {
 		auto const& c = src.comps[i];
 		DCP_ASSERT (c.data);
-		auto& dest = _opj_image->comps[i];
+		auto& dest = image->comps[i];
 		dest.resno_decoded = c.resno_decoded;
 		dest.factor = c.factor;
 		dest.alpha = c.alpha;
@@ -121,11 +122,13 @@ OpenJPEGImage::OpenJPEGImage (OpenJPEGImage const & other)
 	}
 
 	if (src.icc_profile_len > 0) {
-		_opj_image->icc_profile_buf = reinterpret_cast<OPJ_BYTE*> (malloc (src.icc_profile_len));
-	DCP_ASSERT (_opj_image->icc_profile_buf);
-		memcpy (_opj_image->icc_profile_buf, src.icc_profile_buf, src.icc_profile_len);
-		_opj_image->icc_profile_len = src.icc_profile_len;
+		image->icc_profile_buf = reinterpret_cast<OPJ_BYTE*> (malloc (src.icc_profile_len));
+		DCP_ASSERT (image->icc_profile_buf);
+		memcpy (image->icc_profile_buf, src.icc_profile_buf, src.icc_profile_len);
+		image->icc_profile_len = src.icc_profile_len;
 	}
+
+	_opj_image = image.release();
 }
 
 

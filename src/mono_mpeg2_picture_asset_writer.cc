@@ -131,14 +131,7 @@ MonoMPEG2PictureAssetWriter::fake_write(MPEG2FrameInfo const& info)
 bool
 MonoMPEG2PictureAssetWriter::finalize()
 {
-	if (_started) {
-		auto r = _state->mxf_writer.Finalize();
-		if (ASDCP_FAILURE(r)) {
-			throw_from_asdcplib(r, _file, MXFFileError("error in finalizing video MXF", _file.string(), r));
-		}
-	}
-
-	_picture_asset->_intrinsic_duration = _frames_written;
+	finalize_mxf (_state->mxf_writer, _file, _started, _frames_written, _picture_asset->_intrinsic_duration);
 	return MPEG2PictureAssetWriter::finalize();
 }
 

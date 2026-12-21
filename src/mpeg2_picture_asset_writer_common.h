@@ -38,6 +38,7 @@
 
 
 #include "filesystem.h"
+#include "mxf_writer_common.h"
 
 
 using std::shared_ptr;

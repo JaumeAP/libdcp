@@ -293,7 +293,18 @@ SoundAsset::valid_mxf (boost::filesystem::path file)
 }
 
 
-set<int>
+int
+SoundAsset::active_channels() const
+{
+	if (_labelled_channels.empty()) {
+		return _channels;
+	}
+
+	return *_labelled_channels.rbegin() + 1;
+}
+
+
+std::set<int>
 SoundAsset::labelled_channels() const
 {
 	return _labelled_channels;

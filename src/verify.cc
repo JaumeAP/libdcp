@@ -1982,8 +1982,13 @@ dcp::note_to_string(VerificationNote note, function<string (string)> process_str
 		return process_filename(note.file()->filename().string());
 	};
 
+	/* A translation with unbalanced braces is not a valid format: fall back to the untranslated template */
 	auto compose = [&process_string](string const& f, auto&&... args) {
-		return fmt::format(fmt::runtime(process_string(f)), std::forward<decltype(args)>(args)...);
+		try {
+			return fmt::format(fmt::runtime(process_string(f)), std::forward<decltype(args)>(args)...);
+		} catch (fmt::format_error const&) {
+			return fmt::format(fmt::runtime(f), std::forward<decltype(args)>(args)...);
+		}
 	};
 
 	switch (note.code()) {

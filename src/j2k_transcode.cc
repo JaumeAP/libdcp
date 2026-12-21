@@ -90,7 +90,7 @@ int const patched_openjpeg_error_bits = 0x61500;
  *  through its C frames.  The callback records the first message instead and the caller throws it.
  */
 void
-decompress_error_callback (char const * msg, void * data)
+error_callback (char const * msg, void * data)
 {
 	auto& error = *static_cast<string*>(data);
 	if (error.empty()) {
@@ -99,13 +99,11 @@ decompress_error_callback (char const * msg, void * data)
 }
 
 
-void
-compress_error_callback (char const * msg, void * data)
+/** @return the guard bits of the codestream: 2 for 4K, 1 for 2K */
+static int
+guard_bits (bool fourk)
 {
-	auto& error = *static_cast<string*>(data);
-	if (error.empty()) {
-		error = msg;
-	}
+	return fourk ? 2 : 1;
 }
 
 
@@ -234,7 +232,7 @@ dcp::decompress_j2k (uint8_t const * data, int64_t size, int reduce)
 	}
 
 	string error;
-	opj_set_error_handler (decoder.get(), decompress_error_callback, &error);
+	opj_set_error_handler (decoder.get(), error_callback, &error);
 
 	Stream stream (opj_stream_default_create (OPJ_TRUE));
 	if (!stream) {
@@ -288,7 +286,7 @@ make_parameters (int bandwidth, int frames_per_second, bool threed, bool fourk, 
 	parameters.tcp_numlayers = 1;
 	parameters.tcp_mct = 1;
 #ifdef LIBDCP_HAVE_NUMGBITS
-	parameters.numgbits = fourk ? 2 : 1;
+	parameters.numgbits = guard_bits (fourk);
 #endif
 	return parameters;
 }
@@ -300,7 +298,7 @@ extra_options (bool fourk)
 {
 	vector<string> options;
 #ifndef LIBDCP_HAVE_NUMGBITS
-	options.push_back (fmt::format("GUARD_BITS={}", fourk ? 2 : 1));
+	options.push_back (fmt::format("GUARD_BITS={}", guard_bits (fourk)));
 #endif
 	return options;
 }
@@ -330,7 +328,7 @@ dcp::compress_j2k(
 	}
 
 	string error;
-	opj_set_error_handler (encoder.get(), compress_error_callback, &error);
+	opj_set_error_handler (encoder.get(), error_callback, &error);
 	auto const check_error = [&error] {
 		if (!error.empty()) {
 			throw MiscError (error.c_str());

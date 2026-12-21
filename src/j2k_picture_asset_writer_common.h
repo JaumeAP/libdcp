@@ -46,6 +46,7 @@
 #include "filesystem.h"
 #include "j2k_picture_asset.h"
 #include "j2k_picture_asset_writer.h"
+#include "mxf_writer_common.h"
 #include "util.h"
 #include "warnings.h"
 LIBDCP_DISABLE_WARNINGS
@@ -84,19 +85,6 @@ parse_frame (State& state, uint8_t const * data, int size)
 }
 
 
-/** Throw if an asdcplib call made while writing or finalizing the MXF file of `file' failed
- *  @param what "writing" or "finalizing"
- */
-template <class R>
-void
-check_mxf (R r, boost::filesystem::path const& file, char const * what)
-{
-	if (ASDCP_FAILURE(r)) {
-		throw_from_asdcplib(r, file, MXFFileError(fmt::format("error in {} video MXF", what), file.string(), r));
-	}
-}
-
-
 /** Write one frame with write_frame(&hash), which must return the asdcplib result, and describe it in the MXF
  *  @return The position, size and hash of the frame in the MXF file
  */
@@ -110,19 +98,6 @@ write_frame_info (MXFWriter& mxf_writer, boost::filesystem::path const& file, Wr
 	check_mxf (write_frame(&hash), file, "writing");
 
 	return J2KFrameInfo(before_offset, mxf_writer.Tell() - before_offset, hash);
-}
-
-
-/** Finalize the MXF writer if any frames were started, then set the intrinsic duration to the number of frames written */
-template <class MXFWriter>
-void
-finalize_mxf (MXFWriter& mxf_writer, boost::filesystem::path const& file, bool started, int64_t frames_written, int64_t& intrinsic_duration)
-{
-	if (started) {
-		check_mxf (mxf_writer.Finalize(), file, "finalizing");
-	}
-
-	intrinsic_duration = frames_written;
 }
 
 
