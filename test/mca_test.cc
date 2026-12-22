@@ -337,5 +337,7 @@ BOOST_AUTO_TEST_CASE(write_sign_language_video_mca_descriptor)
 	/* And libdcp reads it back as a labelled channel */
 	dcp::SoundAsset check(dir / "mxf.mxf");
 	BOOST_CHECK(check.labelled_channels().count(static_cast<int>(dcp::Channel::SIGN_LANGUAGE)) == 1);
+	/* 5.1 and the sign language channel: the number of labels, not the index of the last one */
+	BOOST_CHECK_EQUAL(check.active_channels(), 7);
 }
 

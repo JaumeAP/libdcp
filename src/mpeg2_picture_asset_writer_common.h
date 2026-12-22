@@ -34,20 +34,20 @@
 
 /** @file  src/mpeg2_picture_asset_writer_common.h
  *  @brief Common parts of MPEG2PictureAssetWriter
+ *  Internal header: not installed.
  */
 
 
-#include "filesystem.h"
+#ifndef LIBDCP_MPEG2_PICTURE_ASSET_WRITER_COMMON_H
+#define LIBDCP_MPEG2_PICTURE_ASSET_WRITER_COMMON_H
+
+
+#include "mpeg2_picture_asset_writer.h"
 #include "mxf_writer_common.h"
-
-
-using std::shared_ptr;
+#include <memory>
 
 
 namespace dcp {
-
-
-class MPEG2PictureAssetWriter;
 
 
 struct ASDCPMPEG2StateBase
@@ -62,7 +62,7 @@ struct ASDCPMPEG2StateBase
 
 
 template <class P, class Q>
-void dcp::MPEG2PictureAssetWriter::open_mxf(shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
+void dcp::MPEG2PictureAssetWriter::open_mxf(std::shared_ptr<P> state, Q* asset, uint8_t const * data, int size)
 {
 	asset->set_file (_file);
 
@@ -71,24 +71,11 @@ void dcp::MPEG2PictureAssetWriter::open_mxf(shared_ptr<P> state, Q* asset, uint8
 	}
 
 	state->mpeg2_parser.FillVideoDescriptor(state->video_descriptor);
-	state->video_descriptor.EditRate = ASDCP::Rational(asset->edit_rate().numerator, asset->edit_rate().denominator);
-
-	asset->set_size(Size(state->video_descriptor.StoredWidth, state->video_descriptor.StoredHeight));
-	asset->set_screen_aspect_ratio(Fraction(state->video_descriptor.AspectRatio.Numerator, state->video_descriptor.AspectRatio.Denominator));
-
 	asset->fill_writer_info(&state->writer_info, asset->id());
-
-	auto r = state->mxf_writer.OpenWrite(
-		dcp::filesystem::fix_long_path(*asset->file()).string().c_str(),
-		state->writer_info,
-		state->video_descriptor,
-		16384,
-		_overwrite
-		);
-
-	if (ASDCP_FAILURE(r)) {
-		boost::throw_exception(MXFFileError("could not open MXF file for writing", asset->file()->string(), r));
-	}
+	open_mxf_writer(state->mxf_writer, *asset, state->writer_info, state->video_descriptor, _overwrite);
 
 	_started = true;
 }
+
+
+#endif

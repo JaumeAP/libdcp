@@ -44,6 +44,7 @@
 
 #include "exceptions.h"
 #include "filesystem.h"
+#include "types.h"
 #include "warnings.h"
 LIBDCP_DISABLE_WARNINGS
 #include <asdcp/AS_DCP.h>
@@ -64,6 +65,32 @@ check_mxf (R r, boost::filesystem::path const& file, char const * what)
 {
 	if (ASDCP_FAILURE(r)) {
 		throw_from_asdcplib(r, file, MXFFileError(fmt::format("error in {} video MXF", what), file.string(), r));
+	}
+}
+
+
+/** Copy the edit rate of asset into the descriptor and the size and aspect ratio of the descriptor
+ *  into asset, then open the MXF file of asset for writing.
+ */
+template <class MXFWriter, class Asset, class Descriptor>
+void
+open_mxf_writer (MXFWriter& mxf_writer, Asset& asset, ASDCP::WriterInfo const& writer_info, Descriptor& descriptor, bool overwrite)
+{
+	descriptor.EditRate = ASDCP::Rational(asset.edit_rate().numerator, asset.edit_rate().denominator);
+
+	asset.set_size(Size(descriptor.StoredWidth, descriptor.StoredHeight));
+	asset.set_screen_aspect_ratio(Fraction(descriptor.AspectRatio.Numerator, descriptor.AspectRatio.Denominator));
+
+	auto r = mxf_writer.OpenWrite(
+		dcp::filesystem::fix_long_path(*asset.file()).string().c_str(),
+		writer_info,
+		descriptor,
+		16384,
+		overwrite
+		);
+
+	if (ASDCP_FAILURE(r)) {
+		boost::throw_exception(MXFFileError("could not open MXF file for writing", asset.file()->string(), r));
 	}
 }
 

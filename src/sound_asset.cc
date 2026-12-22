@@ -300,7 +300,7 @@ SoundAsset::active_channels() const
 		return _channels;
 	}
 
-	return *_labelled_channels.rbegin() + 1;
+	return static_cast<int>(_labelled_channels.size());
 }
 
 

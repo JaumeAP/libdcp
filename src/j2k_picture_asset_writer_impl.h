@@ -124,24 +124,8 @@ J2KPictureAssetWriter::open_mxf (std::shared_ptr<P> state, Q* asset, uint8_t con
 	parse_frame (*state, data, size);
 
 	state->j2k_parser.FillPictureDescriptor (state->picture_descriptor);
-	state->picture_descriptor.EditRate = ASDCP::Rational (asset->edit_rate().numerator, asset->edit_rate().denominator);
-
-	asset->set_size (Size (state->picture_descriptor.StoredWidth, state->picture_descriptor.StoredHeight));
-	asset->set_screen_aspect_ratio (Fraction (state->picture_descriptor.AspectRatio.Numerator, state->picture_descriptor.AspectRatio.Denominator));
-
 	asset->fill_writer_info (&state->writer_info, asset->id());
-
-	auto r = state->mxf_writer.OpenWrite(
-		dcp::filesystem::fix_long_path(*asset->file()).string().c_str(),
-		state->writer_info,
-		state->picture_descriptor,
-		16384,
-		_overwrite
-		);
-
-	if (ASDCP_FAILURE(r)) {
-		boost::throw_exception (MXFFileError("could not open MXF file for writing", asset->file()->string(), r));
-	}
+	open_mxf_writer (state->mxf_writer, *asset, state->writer_info, state->picture_descriptor, _overwrite);
 
 	_started = true;
 }

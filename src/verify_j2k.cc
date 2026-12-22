@@ -203,9 +203,9 @@ struct ProfileParams {
 constexpr ProfileParams profile_2k { 3, 1, 5, 6, 0, false };
 constexpr ProfileParams profile_4k { 6, 2, 6, 7, 1, true };
 
-/** Bitrate limit of a picture frame in bits per second, from which the largest frame size is derived */
+/** Bit rate limit in bits per second from which the largest tile part size is derived */
 constexpr double max_bitrate = 200e6;
-/** Length of the SIZ marker segment without components */
+/** Length of the SIZ marker segment of an image with three components */
 constexpr int siz_marker_length = 47;
 /** Bit depth of components: the stored value is the depth minus one */
 constexpr uint8_t bit_depth_minus_one = 12 - 1;

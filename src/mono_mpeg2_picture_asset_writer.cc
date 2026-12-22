@@ -35,6 +35,7 @@
 #include "mono_mpeg2_picture_asset_writer.h"
 #include "mpeg2_picture_asset.h"
 #include "mpeg2_picture_asset_writer.h"
+#include "mpeg2_picture_asset_writer_common.h"
 
 
 using std::string;
