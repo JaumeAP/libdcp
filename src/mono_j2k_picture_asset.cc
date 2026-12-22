@@ -101,8 +101,8 @@ MonoJ2KPictureAsset::equals(shared_ptr<const Asset> other, EqualityOptions const
 			auto const frame_B = other_reader->get_frame (i);
 			return frame_buffer_equals (
 				i, opt, frame_note,
-				    frame_A->data(), frame_A->size(),
-				    frame_B->data(), frame_B->size()
+				frame_A->data(), frame_A->size(),
+				frame_B->data(), frame_B->size()
 				);
 		});
 }

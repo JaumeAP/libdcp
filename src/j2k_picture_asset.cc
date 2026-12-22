@@ -188,10 +188,10 @@ J2KPictureAsset::frame_buffer_equals (
 	auto const image_A = decompress_j2k (data_A, size_A, 0);
 	auto const image_B = decompress_j2k (data_B, size_B, 0);
 
-		if (image_A->size() != image_B->size()) {
+	if (image_A->size() != image_B->size()) {
 		note(NoteType::ERROR, fmt::format("image sizes for frame {} differ", frame));
-			return false;
-		}
+		return false;
+	}
 
 	auto const stats = difference_statistics (*image_A, *image_B);
 

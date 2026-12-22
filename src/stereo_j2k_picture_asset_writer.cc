@@ -100,12 +100,12 @@ StereoJ2KPictureAssetWriter::write (uint8_t const * data, int size)
 
 	auto info = write_frame_info (_state->mxf_writer, _file, [this](std::string* hash) {
 		return _state->mxf_writer.WriteFrame (
-		_state->frame_buffer,
-		_next_eye == Eye::LEFT ? ASDCP::JP2K::SP_LEFT : ASDCP::JP2K::SP_RIGHT,
-		_crypto_context->context(),
-		_crypto_context->hmac(),
+			_state->frame_buffer,
+			_next_eye == Eye::LEFT ? ASDCP::JP2K::SP_LEFT : ASDCP::JP2K::SP_RIGHT,
+			_crypto_context->context(),
+			_crypto_context->hmac(),
 			hash
-		);
+			);
 	});
 
 	advance_eye ();
