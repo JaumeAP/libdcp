@@ -31,6 +31,8 @@
 // more details.
 //
 
+// libdcp itself uses {fmt} now: this header is installed only for programs which include it.
+
 #ifndef STRING_COMPOSE_H
 #define STRING_COMPOSE_H
 

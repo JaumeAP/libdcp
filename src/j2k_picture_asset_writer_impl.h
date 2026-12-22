@@ -101,20 +101,6 @@ write_frame_info (MXFWriter& mxf_writer, boost::filesystem::path const& file, Wr
 }
 
 
-/** Finalize an MXF writer that the caller did not finalize, ignoring any error: this runs in a destructor */
-template <class MXFWriter>
-void
-finalize_on_destruction (MXFWriter& mxf_writer, bool finalized)
-{
-	try {
-		/* Last-resort finalization to close the file, at least */
-		if (!finalized) {
-			mxf_writer.Finalize();
-		}
-	} catch (...) {}
-}
-
-
 template <class P, class Q>
 void
 J2KPictureAssetWriter::open_mxf (std::shared_ptr<P> state, Q* asset, uint8_t const * data, int size)

@@ -35,6 +35,7 @@
 #include "cpl.h"
 #include "dcp.h"
 #include "file.h"
+#include "format_runtime.h"
 #include "reel.h"
 #include "reel_picture_asset.h"
 #include "reel_sound_asset.h"
@@ -60,7 +61,7 @@ void write_line(File& file, string format)
 template <typename... Args>
 void write_line(File& file, string format, Args... args)
 {
-	file.puts(fmt::format(fmt::runtime(format + "\n"), std::forward<Args>(args)...).c_str());
+	file.puts(format_runtime(format + "\n", args...).c_str());
 }
 
 

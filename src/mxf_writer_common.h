@@ -108,6 +108,20 @@ finalize_mxf (MXFWriter& mxf_writer, boost::filesystem::path const& file, bool s
 }
 
 
+/** Finalize an MXF writer that the caller did not finalize, ignoring any error: this runs in a destructor */
+template <class MXFWriter>
+void
+finalize_on_destruction (MXFWriter& mxf_writer, bool finalized)
+{
+	try {
+		/* Last-resort finalization to close the file, at least */
+		if (!finalized) {
+			mxf_writer.Finalize();
+		}
+	} catch (...) {}
+}
+
+
 }
 
 

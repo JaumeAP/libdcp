@@ -55,9 +55,9 @@
 #include "test.h"
 #include "util.h"
 #include "verify.h"
-#include "verify_test_helpers.h"
 #include "verify_internal.h"
 #include "verify_j2k.h"
+#include "verify_test_helpers.h"
 #include <boost/algorithm/string.hpp>
 #include <boost/random.hpp>
 #include <boost/test/unit_test.hpp>
@@ -75,9 +75,9 @@ using std::string;
 using std::vector;
 using boost::optional;
 using namespace boost::filesystem;
+using namespace verify_test;
 
 
-static list<pair<string, optional<path>>> stages;
 
 static string filename_to_id(boost::filesystem::path path)
 {
@@ -126,26 +126,6 @@ string
 encryption_test_pkl_id()
 {
 	return filename_to_id(find_file("test/ref/DCP/encryption_test", "pkl_").filename());
-}
-
-void
-stage (string s, optional<path> p)
-{
-	stages.push_back (make_pair (s, p));
-}
-
-void
-progress (float)
-{
-
-}
-
-void
-prepare_directory (path path)
-{
-	using namespace boost::filesystem;
-	remove_all (path);
-	create_directories (path);
 }
 
 
@@ -237,71 +217,6 @@ dump_notes (vector<dcp::VerificationNote> const & notes)
 LIBDCP_ENABLE_WARNINGS
 
 
-static
-string
-to_string(dcp::VerificationNote const& note)
-{
-	string s = note_to_string(note) + fmt::format(
-		"\n  [{} {} {} {} {} {} ",
-		static_cast<int>(note.type()),
-		static_cast<int>(note.code()),
-		note.file().get_value_or("<none>").string(),
-		note.line().get_value_or(0),
-		note.frame().get_value_or(0),
-		note.reel_index().get_value_or(-1)
-		);
-
-	s += fmt::format(
-		"{} {} {} {} {}]\n",
-		note.asset_id().get_value_or("<none>"),
-		note.other_asset_id().get_value_or("<none>"),
-		note.cpl_id().get_value_or("<none>"),
-		note.reference_hash().get_value_or("<none>"),
-		note.calculated_hash().get_value_or("<none>")
-		);
-
-	return s;
-}
-
-
-void
-check_verify_result(vector<dcp::VerificationNote> notes, vector<dcp::VerificationNote> test_notes)
-{
-	std::sort(notes.begin(), notes.end());
-	std::sort(test_notes.begin(), test_notes.end());
-
-	string message = "\n";
-
-	vector<dcp::VerificationNote> not_expected;
-	for (auto note: notes) {
-		auto iter = std::find_if(test_notes.begin(), test_notes.end(), [note](dcp::VerificationNote const& n) { return note.type() == n.type() && note.code() == n.code(); });
-		if (iter != test_notes.end() && *iter != note) {
-			message += "Wrong details:\n --seen     " + to_string(note) + " --expected " + to_string(*iter) + "\n";
-		} else if (iter == test_notes.end()) {
-			not_expected.push_back(note);
-		}
-	}
-
-	vector<dcp::VerificationNote> not_seen;
-	for (auto note: test_notes) {
-		auto iter = std::find_if(notes.begin(), notes.end(), [note](dcp::VerificationNote const& n) { return note.type() == n.type() && note.code() == n.code(); });
-		if (iter == notes.end()) {
-			not_seen.push_back(note);
-		}
-	}
-
-	for (auto note: not_expected) {
-		message += "Not expected:\n" + to_string(note) + "\n";
-	}
-
-	for (auto note: not_seen) {
-		message += "Not seen:\n" + to_string(note) + "\n";
-	}
-
-	BOOST_REQUIRE_MESSAGE(notes == test_notes, message);
-}
-
-
 /** Check some verification notes against a reference, without particularly trying to give clear explanations
  *  when something is wrong.  This function compares the notes directly, without trying to hint when a note
  *  has the right code but the wrong metadata.  It's useful for lists of notes coming from multi-CPL DCPs.
@@ -377,14 +292,6 @@ replace(string suffix, boost::function<path (string)> file, string from, string 
 }
 
 
-void
-add_font(shared_ptr<dcp::TextAsset> asset)
-{
-	dcp::ArrayData fake_font(1024);
-	asset->add_font("font", fake_font);
-}
-
-
 class HashCalculator
 {
 public:
@@ -405,20 +312,6 @@ private:
 	boost::filesystem::path _path;
 	std::string _old_hash;
 };
-
-
-dcp::VerificationNote
-note(dcp::VerificationNote::Code code, shared_ptr<const dcp::CPL> cpl)
-{
-       return dcp::VerificationNote(code).set_cpl_id(cpl->id());
-}
-
-
-dcp::VerificationNote
-note(dcp::VerificationNote::Code code, boost::filesystem::path path, shared_ptr<const dcp::CPL> cpl)
-{
-       return dcp::VerificationNote(code, path).set_cpl_id(cpl->id());
-}
 
 
 void
@@ -1990,38 +1883,6 @@ BOOST_AUTO_TEST_CASE (verify_picture_size)
 	shared_ptr<dcp::CPL> cpl;
 	boost::filesystem::path dir;
 	std::tie(notes, cpl, dir) = check_picture_size(3996, 2160, 24, true);
-}
-
-
-void
-add_test_subtitle (shared_ptr<dcp::TextAsset> asset, int start_frame, int end_frame, float v_position, dcp::VAlign v_align, string text)
-{
-	asset->add (
-		std::make_shared<dcp::TextString>(
-			optional<string>(),
-			false,
-			false,
-			false,
-			dcp::Colour(),
-			42,
-			1,
-			dcp::Time(start_frame, 24, 24),
-			dcp::Time(end_frame, 24, 24),
-			0,
-			dcp::HAlign::CENTER,
-			v_position,
-			v_align,
-			0, vector<dcp::Text::VariableZPosition>(),
-			dcp::Direction::LTR,
-			text,
-			dcp::Effect::NONE,
-			dcp::Colour(),
-			dcp::Time(),
-			dcp::Time(),
-			0,
-			std::vector<dcp::Ruby>()
-		)
-	);
 }
 
 
@@ -5912,6 +5773,3 @@ BOOST_AUTO_TEST_CASE(verify_dcp_with_two_cpls)
 			VN(VC::MISSING_CPL_METADATA, canonical(combined / cpls[1]->file()->filename())).set_cpl_id(cpls[1]->id())
 	});
 }
-
-
-

@@ -60,12 +60,7 @@ MonoMPEG2PictureAssetWriter::MonoMPEG2PictureAssetWriter(MPEG2PictureAsset* asse
 
 MonoMPEG2PictureAssetWriter::~MonoMPEG2PictureAssetWriter()
 {
-	try {
-		/* Last-resort finalization to close the file, at least */
-		if (!_finalized) {
-			_state->mxf_writer.Finalize();
-		}
-	} catch (...) {}
+	finalize_on_destruction(_state->mxf_writer, _finalized);
 }
 
 
@@ -94,10 +89,7 @@ MonoMPEG2PictureAssetWriter::write(uint8_t const * data, int size)
 	auto const before_offset = _state->mxf_writer.Tell();
 
 	string hash;
-	auto const r = _state->mxf_writer.WriteFrame(buffer, _crypto_context->context(), _crypto_context->hmac(), &hash);
-	if (ASDCP_FAILURE(r)) {
-		throw_from_asdcplib(r, _file, MXFFileError("error in writing video MXF", _file.string(), r));
-	}
+	check_mxf(_state->mxf_writer.WriteFrame(buffer, _crypto_context->context(), _crypto_context->hmac(), &hash), _file, "writing");
 
 	++_frames_written;
 	return MPEG2FrameInfo(
@@ -120,10 +112,11 @@ MonoMPEG2PictureAssetWriter::fake_write(MPEG2FrameInfo const& info)
 
 	DCP_ASSERT(false);
 
-	auto r = _state->mxf_writer.FakeWriteFrame(info.size, info.type, info.gop_start, info.closed_gop, info.temporal_offset);
-	if (ASDCP_FAILURE(r)) {
-		throw_from_asdcplib(r, _file, MXFFileError("error in writing video MXF", _file.string(), r));
-	}
+	check_mxf(
+		_state->mxf_writer.FakeWriteFrame(info.size, info.type, info.gop_start, info.closed_gop, info.temporal_offset),
+		_file,
+		"writing"
+		);
 
 	++_frames_written;
 }

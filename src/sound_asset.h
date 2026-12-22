@@ -110,8 +110,8 @@ public:
 		return _channels;
 	}
 
-	/** @return An estimate of the number of channels that are actually in use: the number of labelled channels,
-	 *  or the channel count if no channel is labelled.  Kept for compatibility; prefer labelled_channels().
+	/** @return An estimate of the number of channels that are actually in use: the number of MCA audio
+	 *  channel labels, or the channel count if the labels cannot be read.  Kept for compatibility; prefer labelled_channels().
 	 */
 	int active_channels() const;
 
@@ -161,7 +161,8 @@ private:
 	 */
 	int64_t _intrinsic_duration = 0;
 	int _channels = 0;                     ///< number of channels in the MXF
-	std::set<int> _labelled_channels;      ///< channel indices (0-based) that have a MCA audio channel label
+	boost::optional<int> _active_channels; ///< number of MCA audio channel labels, including any without a channel index
+	std::set<int> _labelled_channels;     ///< channel indices (0-based) that have a MCA audio channel label
 	int _sampling_rate = 0;                ///< sampling rate in Hz
 	int _bit_depth = 24;
 	boost::optional<std::string> _language;

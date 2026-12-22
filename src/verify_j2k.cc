@@ -38,6 +38,7 @@
 
 
 #include "data.h"
+#include "format_runtime.h"
 #include "raw_convert.h"
 #include "verify.h"
 #include "verify_j2k.h"
@@ -85,20 +86,25 @@ enum class Marker : uint8_t {
 };
 
 
-/** Every value of Marker: keep this list next to the enum when a marker is added */
-constexpr Marker all_markers[] = {
-	Marker::SOC, Marker::SIZ, Marker::COD, Marker::COC, Marker::TLM, Marker::QCD,
-	Marker::QCC, Marker::POC, Marker::COM, Marker::SOT, Marker::SOD, Marker::EOC
-};
-
-
 optional<Marker>
 marker_from_id (uint8_t id)
 {
-	for (auto const m: all_markers) {
-		if (static_cast<uint8_t>(m) == id) {
-			return m;
-		}
+	auto const marker = static_cast<Marker>(id);
+	/* No default here, so that the compiler warns if a marker is missing */
+	switch (marker) {
+	case Marker::SOC:
+	case Marker::SIZ:
+	case Marker::COD:
+	case Marker::COC:
+	case Marker::TLM:
+	case Marker::QCD:
+	case Marker::QCC:
+	case Marker::POC:
+	case Marker::COM:
+	case Marker::SOT:
+	case Marker::SOD:
+	case Marker::EOC:
+		return marker;
 	}
 	return {};
 }
@@ -146,7 +152,7 @@ public:
 	template <class T>
 	static void check_value (T found, T expected, string const& note) {
 		if (found != expected) {
-			throw InvalidCodestream(fmt::format(fmt::runtime(note), found));
+			throw InvalidCodestream(format_runtime(note, found));
 		}
 	}
 

@@ -51,6 +51,10 @@ for c in xmlsec1 xmllint; do
   hash $c 2>/dev/null || { echo >&2 "$c required but not found; aborting"; exit 1; }
 done
 
+echo "--- Source lists"
+
+python3 "$(dirname "$0")/../scripts/check_source_lists.py" || { echo "FAIL: source lists differ"; exit 1; }
+
 echo "--- Unit tests"
 
 # Run the unit tests in test/

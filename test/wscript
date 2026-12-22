@@ -121,6 +121,8 @@ def build(bld):
                  utf8_test.cc
                  v_align_test.cc
                  verify_test.cc
+                 verify_fsk_sync_test.cc
+                 verify_test_helpers.cc
                  verify_vf_test.cc
                  verify_report_test.cc
                  """

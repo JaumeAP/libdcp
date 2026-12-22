@@ -41,6 +41,7 @@
 #include "dcp.h"
 #include "exceptions.h"
 #include "filesystem.h"
+#include "format_runtime.h"
 #include "interop_text_asset.h"
 #include "mono_j2k_picture_asset.h"
 #include "mono_j2k_picture_frame.h"
@@ -281,9 +282,11 @@ private:
 };
 
 
-/** @return true if the asset of this reel entry is in the DCP, false if it is not (so it is a VF) */
+/** @return true if the asset of this reel entry has been loaded, false if it has not: it may be in
+ *  another DCP (so this is a VF) or its file may be missing.
+ */
 static bool
-in_this_dcp(ReelFileAsset const& reel_asset)
+asset_available(ReelFileAsset const& reel_asset)
 {
 	return reel_asset.asset_ref().resolved();
 }
@@ -1137,8 +1140,8 @@ verify_closed_caption_details(Context& context, vector<shared_ptr<Reel>> reels)
 		context.reel_index = reel_index;
 		dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
 		for (auto ccap: reel->closed_captions()) {
-			if (!in_this_dcp(*ccap)) {
-				/* The asset is not in this DCP (so this is a VF) */
+			if (!asset_available(*ccap)) {
+				/* The asset is in another DCP (so this is a VF) or its file is missing */
 				continue;
 			}
 			auto reel_xml = ccap->asset()->raw_xml();
@@ -1289,7 +1292,7 @@ verify_text_details(Context& context, vector<shared_ptr<Reel>> reels)
 		return;
 	}
 
-	if (reels[0]->main_subtitle() && in_this_dcp(*reels[0]->main_subtitle())) {
+	if (reels[0]->main_subtitle() && asset_available(*reels[0]->main_subtitle())) {
 		verify_text_details(context, reels, reels[0]->main_subtitle()->edit_rate().numerator,
 			[](shared_ptr<Reel> reel) {
 				return reel->main_subtitle() ? reel->main_subtitle()->id() : string{};
@@ -1311,10 +1314,10 @@ verify_text_details(Context& context, vector<shared_ptr<Reel>> reels)
 
 	for (auto i = 0U; i < reels[0]->closed_captions().size(); ++i) {
 		auto const all_resolved = std::all_of(reels.begin(), reels.end(), [i](shared_ptr<Reel> reel) {
-			return i >= reel->closed_captions().size() || in_this_dcp(*reel->closed_captions()[i]);
+			return i >= reel->closed_captions().size() || asset_available(*reel->closed_captions()[i]);
 		});
 		if (!all_resolved) {
-			/* At least one of the assets is not in this DCP (so this is a VF) */
+			/* At least one of the assets is in another DCP (so this is a VF) or its file is missing */
 			continue;
 		}
 
@@ -1404,7 +1407,7 @@ pkl_has_encrypted_assets(shared_ptr<const DCP> dcp, shared_ptr<const PKL> pkl)
 	vector<string> encrypted;
 	for (auto i: dcp->cpls()) {
 		for (auto j: i->reel_file_assets()) {
-			if (in_this_dcp(*j)) {
+			if (asset_available(*j)) {
 				auto mxf = dynamic_pointer_cast<MXF>(j->asset_ref().asset());
 				if (mxf && mxf->encrypted()) {
 					encrypted.push_back(j->asset_ref().id());
@@ -1475,7 +1478,7 @@ verify_reel(
 			context.add_note(dcp::VerificationNote(dcp::VerificationNote::Code::INVALID_PICTURE_FRAME_RATE).set_frame_rate(frame_rate));
 		}
 		/* Check asset */
-		if (in_this_dcp(*reel->main_picture())) {
+		if (asset_available(*reel->main_picture())) {
 			context.asset_id = reel->main_picture()->asset()->id();
 			dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 			verify_main_picture_asset(context, reel->main_picture(), start_frame);
@@ -1502,7 +1505,7 @@ verify_reel(
 
 	}
 
-	if (reel->main_sound() && in_this_dcp(*reel->main_sound())) {
+	if (reel->main_sound() && asset_available(*reel->main_sound())) {
 		context.asset_id = reel->main_sound()->asset()->id();
 		dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 		verify_main_sound_asset(context, reel->main_sound());
@@ -1510,7 +1513,7 @@ verify_reel(
 
 	if (reel->main_subtitle()) {
 		verify_main_subtitle_reel(context, reel->main_subtitle());
-		if (in_this_dcp(*reel->main_subtitle())) {
+		if (asset_available(*reel->main_subtitle())) {
 			context.asset_id = reel->main_subtitle()->asset()->id();
 			dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 			verify_subtitle_asset(context, reel->main_subtitle()->asset(), reel->main_subtitle()->duration());
@@ -1522,7 +1525,7 @@ verify_reel(
 
 	for (auto i: reel->closed_captions()) {
 		verify_closed_caption_reel(context, i);
-		if (in_this_dcp(*i)) {
+		if (asset_available(*i)) {
 			context.asset_id = i->asset()->id();
 			dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 			verify_closed_caption_asset(context, i->asset(), i->duration());
@@ -1773,7 +1776,7 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 		for (auto reel: cpl->reels()) {
 			context.reel_index = reel_index;
 			dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
-			if (reel->main_subtitle() && in_this_dcp(*reel->main_subtitle())) {
+			if (reel->main_subtitle() && asset_available(*reel->main_subtitle())) {
 				context.asset_id = reel->main_subtitle()->asset()->id();
 				dcp::ScopeGuard sg = [&context]() { context.asset_id = boost::none; };
 				verify_text_lines_and_characters(reel->main_subtitle()->asset(), 52, 79, &result);
@@ -1796,7 +1799,7 @@ verify_cpl(Context& context, shared_ptr<const CPL> cpl)
 			context.reel_index = reel_index;
 			dcp::ScopeGuard sg = [&context]() { context.reel_index = boost::none; };
 			for (auto i: reel->closed_captions()) {
-				if (in_this_dcp(*i)) {
+				if (asset_available(*i)) {
 					verify_text_lines_and_characters(i->asset(), 32, 32, &result);
 				}
 			}
@@ -1964,6 +1967,30 @@ dcp::verify (
 }
 
 
+namespace {
+
+
+/** Translates a message template and fills in its arguments (C++11 has no generic lambdas) */
+struct Composer
+{
+	function<string (string)> const& process_string;
+
+	template <typename... Args>
+	string operator()(string const& message, Args const&... args) const
+	{
+		try {
+			return format_runtime(process_string(message), args...);
+		} catch (fmt::format_error const&) {
+			/* The translation is not a valid format (it may have unbalanced braces): use the original */
+			return format_runtime(message, args...);
+		}
+	}
+};
+
+
+}
+
+
 string
 dcp::note_to_string(VerificationNote note, function<string (string)> process_string, function<string (string)> process_filename)
 {
@@ -1982,14 +2009,7 @@ dcp::note_to_string(VerificationNote note, function<string (string)> process_str
 		return process_filename(note.file()->filename().string());
 	};
 
-	/* A translation with unbalanced braces is not a valid format: fall back to the untranslated template */
-	auto compose = [&process_string](string const& f, auto&&... args) {
-		try {
-			return fmt::format(fmt::runtime(process_string(f)), std::forward<decltype(args)>(args)...);
-		} catch (fmt::format_error const&) {
-			return fmt::format(fmt::runtime(f), std::forward<decltype(args)>(args)...);
-		}
-	};
+	Composer const compose{process_string};
 
 	switch (note.code()) {
 	case VerificationNote::Code::FAILED_READ:

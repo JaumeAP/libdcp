@@ -33,21 +33,16 @@
 
 
 /** @file  test/verify_vf_test.cc
- *  @brief Verification tests for virtual fingerprints (VFs) and for the FSK sync label
+ *  @brief Verification tests for version files (VFs)
  */
 
 
-#include "atmos_asset.h"
-#include "atmos_asset_writer.h"
 #include "certificate_chain.h"
 #include "cpl.h"
 #include "dcp.h"
 #include "reel.h"
-#include "reel_atmos_asset.h"
 #include "reel_markers_asset.h"
-#include "reel_mono_picture_asset.h"
 #include "reel_smpte_text_asset.h"
-#include "reel_sound_asset.h"
 #include "smpte_text_asset.h"
 #include "test.h"
 #include "util.h"
@@ -62,60 +57,7 @@ using std::shared_ptr;
 using std::string;
 using std::vector;
 using namespace boost::filesystem;
-
-
-/** @return the number of MISSING_FSK_SYNC_LABEL notes for a 14-channel DCP with the given MainSoundConfiguration */
-static
-int
-fsk_sync_label_notes(string name, string main_sound_configuration, bool atmos)
-{
-	auto const path = boost::filesystem::path("build/test") / name;
-	auto constexpr frames = 24;
-
-	boost::filesystem::remove_all(path);
-	boost::filesystem::create_directories(path);
-	auto dcp = make_shared<dcp::DCP>(path);
-	auto cpl = make_shared<dcp::CPL>("hello", dcp::ContentKind::TRAILER, dcp::Standard::SMPTE);
-	cpl->set_annotation_text(string{"hello"});
-	cpl->set_main_sound_configuration(dcp::MainSoundConfiguration(main_sound_configuration));
-	cpl->set_main_sound_sample_rate(48000);
-	cpl->set_main_picture_stored_area(dcp::Size(1998, 1080));
-	cpl->set_main_picture_active_area(dcp::Size(1998, 1080));
-	cpl->set_version_number(1);
-
-	auto reel = make_shared<dcp::Reel>(
-		make_shared<dcp::ReelMonoPictureAsset>(simple_picture(path, "1", frames, {}), 0),
-		make_shared<dcp::ReelSoundAsset>(simple_sound(path, "1", dcp::MXFMetadata(), "en-US", frames, 48000, {}, 14), 0)
-		);
-	if (atmos) {
-		auto asset = make_shared<dcp::AtmosAsset>(dcp::Fraction(24, 1), 0, 10, 118, 1);
-		auto writer = asset->start_write(path / "atmos.mxf");
-		std::vector<uint8_t> const frame(1024, 0);
-		for (int i = 0; i < frames; ++i) {
-			writer->write(frame.data(), static_cast<int>(frame.size()));
-		}
-		writer->finalize();
-		reel->add(make_shared<dcp::ReelAtmosAsset>(asset, 0));
-	}
-	cpl->add(reel);
-	dcp->add(cpl);
-	dcp->set_annotation_text("hello");
-	dcp->write_xml();
-
-	auto const notes = dcp::verify({path}, {}, &stage, &progress, {}, xsd_test).notes;
-	return static_cast<int>(std::count_if(notes.begin(), notes.end(), [](dcp::VerificationNote const& note) {
-		return note.code() == dcp::VerificationNote::Code::MISSING_FSK_SYNC_LABEL;
-	}));
-}
-
-
-/* SMPTE ST 429-19 6.4: with Atmos, channel 14 carries the FSK sync signal and must be labelled FSKSync */
-BOOST_AUTO_TEST_CASE(verify_missing_fsk_sync_label)
-{
-	BOOST_CHECK_EQUAL(fsk_sync_label_notes("verify_missing_fsk_sync_label", "51/L,R,C,LFE,Ls,Rs,-,-,-,-,-,-,-,-", true), 1);
-	BOOST_CHECK_EQUAL(fsk_sync_label_notes("verify_present_fsk_sync_label", "51/L,R,C,LFE,Ls,Rs,-,-,-,-,-,-,-,FSKSync", true), 0);
-	BOOST_CHECK_EQUAL(fsk_sync_label_notes("verify_fsk_sync_label_without_atmos", "51/L,R,C,LFE,Ls,Rs,-,-,-,-,-,-,-,-", false), 0);
-}
+using namespace verify_test;
 
 
 /** Write a DCP (which may be a VF) containing one reel for each of the given text assets.  The asset in each reel is only
@@ -241,12 +183,8 @@ BOOST_AUTO_TEST_CASE(verify_vf_and_ov_with_closed_caption_problem)
 	vector<dcp::VerificationNote> notes;
 	BOOST_REQUIRE_NO_THROW(notes = dcp::verify({ov_dir, vf_dir}, {}, &stage, &progress, {}, xsd_test).notes);
 
-	auto count = [&notes](dcp::VerificationNote::Code code) {
-		return std::count_if(notes.begin(), notes.end(), [code](dcp::VerificationNote const& n) { return n.code() == code; });
-	};
-
-	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::INVALID_CLOSED_CAPTION_LINE_LENGTH), 1);
-	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::EXTERNAL_ASSET), 1);
+	BOOST_CHECK_EQUAL(count_notes(notes, dcp::VerificationNote::Code::INVALID_CLOSED_CAPTION_LINE_LENGTH), 1);
+	BOOST_CHECK_EQUAL(count_notes(notes, dcp::VerificationNote::Code::EXTERNAL_ASSET), 1);
 }
 
 
@@ -274,14 +212,10 @@ check_vf_with_some_closed_captions_in_another_dcp(string name, bool external_fir
 	vector<dcp::VerificationNote> notes;
 	BOOST_REQUIRE_NO_THROW(notes = dcp::verify({vf_dir}, {}, &stage, &progress, {}, xsd_test).notes);
 
-	auto count = [&notes](dcp::VerificationNote::Code code) {
-		return std::count_if(notes.begin(), notes.end(), [code](dcp::VerificationNote const& n) { return n.code() == code; });
-	};
-
 	/* The closed caption which is in the VF has been checked ... */
-	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::INVALID_CLOSED_CAPTION_LINE_LENGTH), 1);
+	BOOST_CHECK_EQUAL(count_notes(notes, dcp::VerificationNote::Code::INVALID_CLOSED_CAPTION_LINE_LENGTH), 1);
 	/* ... and the one which is not has been reported as external (only that one) */
-	BOOST_CHECK_EQUAL(count(dcp::VerificationNote::Code::EXTERNAL_ASSET), 1);
+	BOOST_CHECK_EQUAL(count_notes(notes, dcp::VerificationNote::Code::EXTERNAL_ASSET), 1);
 	auto missing = std::find_if(notes.begin(), notes.end(), [](dcp::VerificationNote const& n) { return n.code() == dcp::VerificationNote::Code::EXTERNAL_ASSET; });
 	BOOST_REQUIRE(missing != notes.end());
 	BOOST_CHECK_EQUAL(missing->asset_id().get_value_or(""), cpl->reels()[external_first ? 0 : 1]->closed_captions()[0]->id());

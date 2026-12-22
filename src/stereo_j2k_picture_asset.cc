@@ -97,7 +97,7 @@ StereoJ2KPictureAsset::equals(shared_ptr<const Asset> other, EqualityOptions con
 
 	DCP_ASSERT (file());
 	DCP_ASSERT (other->file());
-	if (!j2k_files_descriptors_equal<ASDCP::JP2K::MXFSReader> (*file(), *other->file(), [&](auto const& a, auto const& b) {
+	if (!j2k_files_descriptors_equal<ASDCP::JP2K::MXFSReader> (*file(), *other->file(), [&](ASDCP::JP2K::PictureDescriptor const& a, ASDCP::JP2K::PictureDescriptor const& b) {
 		    return descriptor_equals (a, b, note);
 	    })) {
 		return false;

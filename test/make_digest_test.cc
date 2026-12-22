@@ -45,7 +45,7 @@ using namespace boost::placeholders;
 #endif
 
 
-static void progress (float)
+void progress (float)
 {
 
 }

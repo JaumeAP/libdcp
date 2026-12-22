@@ -33,7 +33,7 @@
 
 
 /** @file  test/verify_test_helpers.h
- *  @brief Helpers shared by the verification tests (defined in verify_test.cc)
+ *  @brief Helpers shared by the verification tests
  */
 
 
@@ -45,8 +45,10 @@
 #include "verify.h"
 #include <boost/filesystem/path.hpp>
 #include <boost/optional.hpp>
+#include <list>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 
@@ -56,10 +58,19 @@ class TextAsset;
 }
 
 
+/** Helpers for the tests of dcp::verify() */
+namespace verify_test {
+
+
+/** Stages passed to stage() since the list was last cleared */
+extern std::list<std::pair<std::string, boost::optional<boost::filesystem::path>>> stages;
+
 void stage (std::string s, boost::optional<boost::filesystem::path> p);
 void progress (float);
 void prepare_directory (boost::filesystem::path path);
+std::string to_string (dcp::VerificationNote const& note);
 void check_verify_result (std::vector<dcp::VerificationNote> notes, std::vector<dcp::VerificationNote> test_notes);
+int count_notes (std::vector<dcp::VerificationNote> const& notes, dcp::VerificationNote::Code code);
 void add_font (std::shared_ptr<dcp::TextAsset> asset);
 dcp::VerificationNote note (dcp::VerificationNote::Code code, std::shared_ptr<const dcp::CPL> cpl);
 dcp::VerificationNote note (dcp::VerificationNote::Code code, boost::filesystem::path path, std::shared_ptr<const dcp::CPL> cpl);
@@ -67,6 +78,9 @@ void add_test_subtitle (
 	std::shared_ptr<dcp::TextAsset> asset, int start_frame, int end_frame, float v_position = 0,
 	dcp::VAlign v_align = dcp::VAlign::CENTER, std::string text = "Hello"
 	);
+
+
+}
 
 
 #endif

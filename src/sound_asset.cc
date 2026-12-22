@@ -115,6 +115,7 @@ SoundAsset::SoundAsset(boost::filesystem::path file)
 		);
 
 	if (KM_SUCCESS(rr)) {
+		_active_channels = static_cast<int>(channel_labels.size());
 		for (auto label: channel_labels) {
 			auto audio = dynamic_cast<ASDCP::MXF::AudioChannelLabelSubDescriptor*>(label);
 			if (audio && !audio->MCAChannelID.empty()) {
@@ -296,11 +297,7 @@ SoundAsset::valid_mxf(boost::filesystem::path file)
 int
 SoundAsset::active_channels() const
 {
-	if (_labelled_channels.empty()) {
-		return _channels;
-	}
-
-	return static_cast<int>(_labelled_channels.size());
+	return _active_channels.get_value_or(_channels);
 }
 
 

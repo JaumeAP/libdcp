@@ -5,9 +5,9 @@
 
 cmake_minimum_required(VERSION 4.5.1)
 
-# No universal binaries: on Apple the build targets only the arm64 slice.
+# On Apple, build only the arm64 slice unless CMAKE_OSX_ARCHITECTURES says otherwise.
 if(APPLE)
-    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Apple architectures (arm64 only)")
+    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Apple architectures to build")
 endif()
 
 project(libdcp LANGUAGES C CXX)
@@ -41,13 +41,9 @@ find_package(PkgConfig REQUIRED)
 
 # Apple silicon: no -mcpu unless LIBDCP_MCPU is set explicitly, for example -DLIBDCP_MCPU=apple-m5.
 set(LIBDCP_MCPU "" CACHE STRING "Apple CPU for -mcpu, for example apple-m5; empty uses the compiler default")
-if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
-    if(NOT LIBDCP_MCPU STREQUAL "")
-        add_compile_options(-mcpu=${LIBDCP_MCPU})
-        message(STATUS "libdcp: compiling for -mcpu=${LIBDCP_MCPU}")
-    endif()
-    cmake_host_system_information(RESULT LIBDCP_MEM_MB QUERY TOTAL_PHYSICAL_MEMORY)
-    message(STATUS "libdcp: ${LIBDCP_MEM_MB} MiB RAM")
+if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64" AND NOT LIBDCP_MCPU STREQUAL "")
+    add_compile_options(-mcpu=${LIBDCP_MCPU})
+    message(STATUS "libdcp: compiling for -mcpu=${LIBDCP_MCPU}")
 endif()
 
 # Dependencies, as in the wscript configure step.
@@ -364,6 +360,8 @@ if(LIBDCP_TESTS)
         test/utf8_test.cc
         test/v_align_test.cc
         test/verify_test.cc
+        test/verify_fsk_sync_test.cc
+        test/verify_test_helpers.cc
         test/verify_vf_test.cc
         test/verify_report_test.cc
     )
@@ -378,7 +376,12 @@ if(LIBDCP_TESTS)
     target_include_directories(tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test)
     target_link_libraries(tests PRIVATE dcp${LIBDCP_API_VERSION} Boost::unit_test_framework)
 
-    # The unit tests need the private test data (../libdcp-test-private_v1.12.x); see run/tests.
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME libdcp_source_lists COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/scripts/check_source_lists.py)
+    endif()
+
+    # The unit tests need the private test data, in the directory named by run/private-data-dir; see run/tests.
     file(STRINGS ${CMAKE_SOURCE_DIR}/run/private-data-dir LIBDCP_PRIVATE_DATA_DIR)
     add_test(NAME libdcp_unit_tests COMMAND tests -- ${CMAKE_SOURCE_DIR}/../${LIBDCP_PRIVATE_DATA_DIR})
     set_tests_properties(libdcp_unit_tests PROPERTIES ENVIRONMENT "LIBDCP_RESOURCES=${CMAKE_SOURCE_DIR}")
