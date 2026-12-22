@@ -265,6 +265,9 @@ dcp::decompress_j2k (uint8_t const * data, int64_t size, int reduce)
 }
 
 
+/** @param comment must outlive the returned parameters: parameters.cp_comment points to it.
+ *  compress_j2k() owns it with a unique_ptr that is still alive when the encoder is set up.
+ */
 static opj_cparameters_t
 make_parameters (int bandwidth, int frames_per_second, bool threed, bool fourk, char* comment)
 {
