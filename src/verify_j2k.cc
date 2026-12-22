@@ -85,11 +85,17 @@ enum class Marker : uint8_t {
 		};
 
 
+/** Every value of Marker: keep this list next to the enum when a marker is added */
+constexpr Marker all_markers[] = {
+	Marker::SOC, Marker::SIZ, Marker::COD, Marker::COC, Marker::TLM, Marker::QCD,
+	Marker::QCC, Marker::POC, Marker::COM, Marker::SOT, Marker::SOD, Marker::EOC
+};
+
+
 optional<Marker>
 marker_from_id (uint8_t id)
 {
-	for (auto const m: { Marker::SOC, Marker::SIZ, Marker::COD, Marker::COC, Marker::TLM, Marker::QCD,
-	                     Marker::QCC, Marker::POC, Marker::COM, Marker::SOT, Marker::SOD, Marker::EOC }) {
+	for (auto const m: all_markers) {
 		if (static_cast<uint8_t>(m) == id) {
 			return m;
 				}
@@ -136,25 +142,24 @@ public:
 		return d | (c << 8) | (b << 16) | (a << 24);
 	}
 
-	void require_8 (uint8_t value, string const& note) {
-		auto const v = get_8 ();
-		if (v != value) {
-			throw InvalidCodestream(fmt::format(fmt::runtime(note), v));
+	/** Throw InvalidCodestream, with `note` formatted with the found value, if `found` is not `expected` */
+	template <class T>
+	static void check_value (T found, T expected, string const& note) {
+		if (found != expected) {
+			throw InvalidCodestream(fmt::format(fmt::runtime(note), found));
 		}
+	}
+
+	void require_8 (uint8_t value, string const& note) {
+		check_value<uint8_t>(get_8(), value, note);
 	}
 
 	void require_16 (int value, string const& note) {
-		auto const v = get_16 ();
-		if (v != value) {
-			throw InvalidCodestream(fmt::format(fmt::runtime(note), v));
-		}
+		check_value<int>(get_16(), value, note);
 	}
 
 	void require_32 (uint32_t value, string const& note) {
-		auto const v = get_32 ();
-		if (v != value) {
-			throw InvalidCodestream(fmt::format(fmt::runtime(note), v));
-		}
+		check_value<uint32_t>(get_32(), value, note);
 	}
 
 	/** Skip the rest of a marker segment of n bytes, refusing lengths that run past the end */
@@ -198,6 +203,16 @@ struct ProfileParams {
 constexpr ProfileParams profile_2k { 3, 1, 5, 6, 0, false };
 constexpr ProfileParams profile_4k { 6, 2, 6, 7, 1, true };
 
+/** Bitrate limit of a picture frame in bits per second, from which the largest frame size is derived */
+constexpr double max_bitrate = 200e6;
+/** Length of the SIZ marker segment without components */
+constexpr int siz_marker_length = 47;
+/** Bit depth of components: the stored value is the depth minus one */
+constexpr uint8_t bit_depth_minus_one = 12 - 1;
+/** Precinct size bytes: 0x77 for the first resolution, 0x88 for the others */
+constexpr uint8_t precinct_size_first = 0x77;
+constexpr uint8_t precinct_size_other = 0x88;
+
 
 /** One of the POC marker fields: its name, width in bits and the value required by the DCP profile */
 struct PocField {
@@ -231,7 +246,7 @@ public:
 		: _reader (begin, end)
 		, _frame_index (frame_index)
 		, _frame_rate (frame_rate)
-		, _max_tile_part_size (std::floor(200e6 / (8 * frame_rate)))
+		, _max_tile_part_size (std::floor(max_bitrate / (8 * frame_rate)))
 		, _notes (notes)
 	{}
 
@@ -269,7 +284,7 @@ private:
 	void read_siz ()
 	{
 		auto const L_siz = _reader.get_16();
-		if (L_siz != 47) {
+		if (L_siz != siz_marker_length) {
 			throw InvalidCodestream("unexpected SIZ size " + fmt::to_string(L_siz));
 		}
 
@@ -295,7 +310,7 @@ private:
 		_reader.require_32 (0, "invalid tile anchor y coordinate {}");
 		_reader.require_16 (3, "invalid component count {}");
 		for (auto i = 0; i < 3; ++i) {
-			_reader.require_8 (12 - 1, "invalid bit depth {}");
+			_reader.require_8 (bit_depth_minus_one, "invalid bit depth {}");
 			_reader.require_8 (1, "invalid horizontal subsampling factor {}");
 			_reader.require_8 (1, "invalid vertical subsampling factor {}");
 		}
@@ -448,9 +463,9 @@ private:
 	/** Precinct sizes are 0x77 for the first resolution and 0x88 for the others */
 	void require_precinct_sizes (int count)
 	{
-		_reader.require_8(0x77, "invalid precinct size {}");
+		_reader.require_8(precinct_size_first, "invalid precinct size {}");
 		for (auto i = 1; i < count; ++i) {
-			_reader.require_8(0x88, "invalid precinct size {}");
+			_reader.require_8(precinct_size_other, "invalid precinct size {}");
 		}
 	}
 
