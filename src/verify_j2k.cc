@@ -191,11 +191,12 @@ struct ProfileParams {
 	int cod_transform_levels;
 	int cod_precinct_sizes;
 	int poc_markers;
+	bool fourk;
 		};
 
 
-constexpr ProfileParams profile_2k { 3, 1, 5, 6, 0 };
-constexpr ProfileParams profile_4k { 6, 2, 6, 7, 1 };
+constexpr ProfileParams profile_2k { 3, 1, 5, 6, 0, false };
+constexpr ProfileParams profile_4k { 6, 2, 6, 7, 1, true };
 
 
 /** One of the POC marker fields: its name, width in bits and the value required by the DCP profile */
@@ -247,7 +248,7 @@ private:
 	/** @return The value for the 2K profile or for the 4K profile */
 	template <class T>
 	T for_profile (T two_k, T four_k) const {
-		return _fourk ? four_k : two_k;
+		return _profile.fourk ? four_k : two_k;
 	}
 
 	void add (VerificationNote note) {
@@ -276,11 +277,11 @@ private:
 		auto const rsiz = _reader.get_16();
 		auto const image_width = _reader.get_32();
 		auto const image_height = _reader.get_32();
-		_fourk = image_width > 2048;
-		_profile = _fourk ? profile_4k : profile_2k;
-		if (!_fourk && rsiz != OPJ_PROFILE_CINEMA_2K) {
+		auto const fourk = image_width > 2048;
+		_profile = fourk ? profile_4k : profile_2k;
+		if (!fourk && rsiz != OPJ_PROFILE_CINEMA_2K) {
 			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_RSIZ_FOR_2K).set_capabilities(rsiz));
-		} else if (_fourk && rsiz != OPJ_PROFILE_CINEMA_4K) {
+		} else if (fourk && rsiz != OPJ_PROFILE_CINEMA_4K) {
 			add(VerificationNote(VerificationNote::Code::INVALID_JPEG2000_RSIZ_FOR_4K).set_capabilities(rsiz));
 		}
 		_reader.require_32 (0, "invalid top-left image x coordinate {}");
@@ -487,7 +488,6 @@ private:
 	unsigned int _max_tile_part_size;
 	vector<VerificationNote>& _notes;
 
-	bool _fourk = false;
 	ProfileParams _profile = profile_2k;
 	bool _main_header_finished = false;
 	bool _tlm = false;
