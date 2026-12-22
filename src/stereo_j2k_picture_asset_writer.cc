@@ -41,7 +41,7 @@
 #include "crypto_context.h"
 #include "dcp_assert.h"
 #include "j2k_picture_asset.h"
-#include "j2k_picture_asset_writer_common.h"
+#include "j2k_picture_asset_writer_impl.h"
 
 
 using std::string;

@@ -32,14 +32,14 @@
 */
 
 
-/** @file  src/j2k_picture_asset_writer_common.h
+/** @file  src/j2k_picture_asset_writer_impl.h
  *  @brief Parts shared by the mono and stereo J2KPictureAssetWriter classes.
  *  Internal header: not installed.
  */
 
 
-#ifndef LIBDCP_J2K_PICTURE_ASSET_WRITER_COMMON_H
-#define LIBDCP_J2K_PICTURE_ASSET_WRITER_COMMON_H
+#ifndef LIBDCP_J2K_PICTURE_ASSET_WRITER_IMPL_H
+#define LIBDCP_J2K_PICTURE_ASSET_WRITER_IMPL_H
 
 
 #include "exceptions.h"

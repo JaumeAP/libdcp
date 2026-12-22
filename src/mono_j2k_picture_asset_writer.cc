@@ -41,7 +41,7 @@
 #include "dcp_assert.h"
 #include "exceptions.h"
 #include "j2k_picture_asset.h"
-#include "j2k_picture_asset_writer_common.h"
+#include "j2k_picture_asset_writer_impl.h"
 #include "mono_j2k_picture_asset_writer.h"
 
 

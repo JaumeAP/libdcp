@@ -39,36 +39,15 @@ option(LIBDCP_TESTS "Build the unit tests" ON)
 include(CheckCXXSourceCompiles)
 find_package(PkgConfig REQUIRED)
 
-# Apple silicon: compile for the newest chip generation that both this Mac and its
-# Apple clang know. A Mac with an M5 gets apple-m5. Set LIBDCP_MCPU to override it.
-set(LIBDCP_MCPU "" CACHE STRING "Apple CPU for -mcpu, for example apple-m5; empty detects it from this Mac")
+# Apple silicon: no -mcpu unless LIBDCP_MCPU is set explicitly, for example -DLIBDCP_MCPU=apple-m5.
+set(LIBDCP_MCPU "" CACHE STRING "Apple CPU for -mcpu, for example apple-m5; empty uses the compiler default")
 if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
-    execute_process(
-        COMMAND sysctl -n machdep.cpu.brand_string
-        OUTPUT_VARIABLE LIBDCP_CPU_BRAND
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-    )
-    string(REGEX MATCH "M([0-9]+)" _ "${LIBDCP_CPU_BRAND}")
-    if(CMAKE_MATCH_1 AND LIBDCP_MCPU STREQUAL "")
-        set(LIBDCP_CHIP_GEN ${CMAKE_MATCH_1})
-        execute_process(
-            COMMAND ${CMAKE_CXX_COMPILER} -mcpu=help
-            OUTPUT_VARIABLE LIBDCP_CPU_HELP
-            ERROR_VARIABLE LIBDCP_CPU_HELP
-        )
-        foreach(gen RANGE ${LIBDCP_CHIP_GEN} 1 -1)
-            if(LIBDCP_MCPU STREQUAL "" AND LIBDCP_CPU_HELP MATCHES "apple-m${gen}")
-                set(LIBDCP_MCPU "apple-m${gen}")
-            endif()
-        endforeach()
-    endif()
     if(NOT LIBDCP_MCPU STREQUAL "")
         add_compile_options(-mcpu=${LIBDCP_MCPU})
-        message(STATUS "libdcp: chip ${LIBDCP_CPU_BRAND}, compiling for -mcpu=${LIBDCP_MCPU}")
+        message(STATUS "libdcp: compiling for -mcpu=${LIBDCP_MCPU}")
     endif()
     cmake_host_system_information(RESULT LIBDCP_MEM_MB QUERY TOTAL_PHYSICAL_MEMORY)
-    message(STATUS "libdcp: ${LIBDCP_MEM_MB} MiB RAM, ${LIBDCP_CPU_BRAND}")
+    message(STATUS "libdcp: ${LIBDCP_MEM_MB} MiB RAM")
 endif()
 
 # Dependencies, as in the wscript configure step.
